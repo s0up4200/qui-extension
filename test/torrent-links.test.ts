@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { commentSources, isSeasonPack, parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource } from '../lib/torrent-links';
+import { commentSources, parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource } from '../lib/torrent-links';
 
 describe('parseMagnet', () => {
   test('reads a hex v1 hash, the name, and the exact size', () => {
@@ -36,15 +36,6 @@ describe('parseSize', () => {
 
   test('a row without a size has none', () => {
     expect(parseSize('5.1 surround, 2 seeders')).toBeUndefined();
-  });
-});
-
-describe('isSeasonPack', () => {
-  test('a season with no episode number is a season pack', () => {
-    expect(['Some.Show.S04.1080p.WEB-DL-GRP', 'Some Show 2022 H.264 MKV WEB-DL 1080p S04 Atmos AMZN-GRP', 'Some Show S104']
-      .map(isSeasonPack)).toEqual([true, true, true]);
-    expect(['Some.Show.S04E01.1080p.WEB-DL-GRP', 'Some.Film.2020.1080p.WEB-DL-GRP', 'Some.Show.S04x.1080p', 'SomeS04.Show']
-      .map(isSeasonPack)).toEqual([false, false, false, false]);
   });
 });
 

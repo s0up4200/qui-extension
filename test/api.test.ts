@@ -5,7 +5,7 @@ const originalBrowser = Reflect.get(globalThis, 'browser');
 const originalFetch = globalThis.fetch;
 Object.assign(globalThis, { browser: fakeBrowser });
 const { addTorrent, checkDuplicates, checkRelease,
-  checkSeasonPack, findTorrentsBySource, getInstances } = await import('../lib/api');
+  findTorrentsBySource, getInstances } = await import('../lib/api');
 
 // The fake browser does not implement permissions.
 const contains = spyOn(fakeBrowser.permissions, 'contains').mockImplementation(async () => true);
@@ -103,7 +103,7 @@ describe('page check calls', () => {
   test('the name check sends the name, the size, and the instance ids', async () => {
     let sent: unknown;
     stubFetch(async (request) => {
-      expect(request.url).toBe('https://qui.test/api/cross-seed/webhook/check');
+      expect(request.url).toBe('https://qui.test/api/cross-seed/webhook/preview');
       sent = await request.json();
       return Response.json({ canCrossSeed: true, matches: [], recommendation: 'download' });
     });
@@ -114,19 +114,11 @@ describe('page check calls', () => {
     expect(answer).toEqual({ status: 200, body: { canCrossSeed: true, matches: [], recommendation: 'download' } });
   });
 
-  test('the season pack check sends the name and the instance ids, and keeps an answer below the threshold', async () => {
-    let sent: unknown;
-    const below = { ready: false, reason: 'below_threshold', matches: [{ instanceId: 1, matchedEpisodes: 5, totalEpisodes: 8, coverage: 0.625 }] };
-    stubFetch(async (request) => {
-      expect(request.url).toBe('https://qui.test/api/cross-seed/season-pack/check');
-      sent = await request.json();
-      return Response.json(below, { status: 404 });
-    });
+  test('the name check keeps an answer of no match, with the season pack below the threshold', async () => {
+    const below = { canCrossSeed: false, matches: [], recommendation: 'skip', seasonPack: { instanceId: 1, matchedEpisodes: 5, totalEpisodes: 8, belowThreshold: true } };
+    stubFetch(async () => Response.json(below, { status: 404 }));
 
-    const answer = await checkSeasonPack({ name: 'Show.S01.1080p.WEB-DL-GRP', instanceIds: ['1', '3'] });
-
-    expect(sent).toEqual({ torrentName: 'Show.S01.1080p.WEB-DL-GRP', instanceIds: [1, 3] });
-    expect(answer).toEqual({ status: 404, body: below });
+    expect(await checkRelease({ name: 'Show.S01.1080p.WEB-DL-GRP', instanceIds: ['1'] })).toEqual({ status: 404, body: below });
   });
 
   test('the name check leaves the size out when the page shows none', async () => {

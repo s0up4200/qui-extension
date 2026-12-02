@@ -395,9 +395,5 @@ async function postCheck(path: string, json: object): Promise<ReleaseCheckAnswer
 export function checkRelease(
   { name, size, instanceIds }: { name: string; size?: number; instanceIds: string[] },
 ): Promise<ReleaseCheckAnswer> {
-  return postCheck('api/cross-seed/webhook/check', { torrentName: name, size, instanceIds: instanceIds.map(Number) });
-}
-
-export function checkSeasonPack({ name, instanceIds }: { name: string; instanceIds: string[] }): Promise<ReleaseCheckAnswer> {
-  return postCheck('api/cross-seed/season-pack/check', { torrentName: name, instanceIds: instanceIds.map(Number) });
+  return postCheck('api/cross-seed/webhook/preview', { torrentName: name, size, instanceIds: instanceIds.map(Number) });
 }

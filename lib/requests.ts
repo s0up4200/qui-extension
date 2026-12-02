@@ -4,8 +4,8 @@ import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
-import { badgeFromReleaseCheck, badgeFromSeasonPackCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
-import { commentSources, isSeasonPack, splitSource, type PageSize } from './torrent-links';
+import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
+import { commentSources, splitSource, type PageSize } from './torrent-links';
 
 export interface RequestSender {
   tabId?: number;
@@ -36,7 +36,7 @@ export interface ReleaseCheck {
 }
 
 export interface RequestDeps {
-  qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'checkSeasonPack' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
+  qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
   crossSeed: PendingCrossSeed;
   oneTimePath: PendingOneTimePath;
   refresh(): Promise<RefreshResult>;
@@ -172,12 +172,8 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       if (known) return { badge: known, refused: false };
       const instances = await pages.instances();
       if (instances.length === 0) return { badge: NONE, refused: false };
-      const instanceIds = instances.map((i) => i.id);
-      const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds });
+      const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
-      if (check.badge.kind === 'none' && !check.refused && isSeasonPack(name)) {
-        check.badge = badgeFromSeasonPackCheck(await qui.checkSeasonPack({ name, instanceIds }), instances);
-      }
       if (!check.refused) await lookup.write([[key, check.badge]]);
       return check;
     },

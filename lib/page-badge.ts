@@ -65,10 +65,11 @@ function readMatch(raw: unknown, instances: Instance[], size: PageSize | undefin
 
 type Episodes = Extract<PageBadge, { kind: 'episodes' }>;
 
-function readSeasonPack(raw: unknown, instances: Instance[], belowThreshold: boolean): Episodes | null {
+function readSeasonPack(raw: unknown, instances: Instance[]): Episodes | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { instanceId, matchedEpisodes, totalEpisodes } = raw as Record<string, unknown>;
+  const { instanceId, matchedEpisodes, totalEpisodes, belowThreshold } = raw as Record<string, unknown>;
   if (typeof instanceId !== 'number' || typeof matchedEpisodes !== 'number' || typeof totalEpisodes !== 'number') return null;
+  if (typeof belowThreshold !== 'boolean') return null;
   const instance = instances.find((i) => i.id === String(instanceId));
   if (!instance || matchedEpisodes < 1) return null;
   return {
@@ -85,7 +86,7 @@ export function isRefusal({ status }: ReleaseCheckAnswer): boolean {
 }
 
 export function badgeFromReleaseCheck({ status, body }: ReleaseCheckAnswer, instances: Instance[], size?: PageSize): PageBadge {
-  if (status !== 200 && status !== 202) return NONE;
+  if (status !== 200 && status !== 202 && status !== 404) return NONE;
   if (typeof body !== 'object' || body === null) return NONE;
   const { matches, seasonPack } = body as Record<string, unknown>;
   if (matches !== null && matches !== undefined && !Array.isArray(matches)) return NONE;
@@ -94,13 +95,5 @@ export function badgeFromReleaseCheck({ status, body }: ReleaseCheckAnswer, inst
   if (read.some((m) => m === null)) return NONE;
   const best = read.filter((m): m is Match => m !== 'other-size').sort((a, b) => rank(a) - rank(b))[0];
   if (best) return best;
-  return readSeasonPack(seasonPack, instances, false) ?? NONE;
-}
-
-export function badgeFromSeasonPackCheck({ status, body }: ReleaseCheckAnswer, instances: Instance[]): PageBadge {
-  if ((status !== 200 && status !== 404) || typeof body !== 'object' || body === null) return NONE;
-  const { ready, matches } = body as Record<string, unknown>;
-  if (!Array.isArray(matches)) return NONE;
-  const held = matches.map((m) => readSeasonPack(m, instances, ready !== true)).filter((m) => m !== null);
-  return held.sort((a, b) => b.held - a.held)[0] ?? NONE;
+  return readSeasonPack(seasonPack, instances) ?? NONE;
 }
