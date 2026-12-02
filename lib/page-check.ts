@@ -368,10 +368,18 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     row.releaseKey = key;
     let badge = releaseBadges.get(key);
     if (!badge) {
-      badge = nameCheckSlot(async () => stopped || nameChecks !== 'allowed' ? { badge: NONE, refused: false } : deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) })).then((answer) => {
+      const asked: Promise<PageBadge> = nameCheckSlot(async () => {
+        if (stopped || nameChecks !== 'allowed') return { badge: NONE, refused: false };
+        if (![...rows.values()].some((current) => current.releaseKey === key)) {
+          if (releaseBadges.get(key) === asked) releaseBadges.delete(key);
+          return { badge: NONE, refused: false };
+        }
+        return deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) });
+      }).then((answer) => {
         if (answer.refused) nameChecks = 'refused';
         return answer.badge;
       });
+      badge = asked;
       releaseBadges.set(key, badge);
       badge.catch(() => releaseBadges.delete(key));
     }
@@ -379,9 +387,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   async function nameAnswer(row: TorrentRow, recheck: boolean): Promise<PageBadge> {
-    if (nameChecks !== 'allowed') return NONE;
+    const current = () => nameChecks === 'allowed' && rows.get(row.element) === row;
+    if (!current()) return NONE;
     const query = await releaseQuery(row);
-    if (!query || nameChecks !== 'allowed') return NONE;
+    if (!query || !current()) return NONE;
     return nameBadge(row, query, recheck);
   }
 

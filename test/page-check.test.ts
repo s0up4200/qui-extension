@@ -31,6 +31,7 @@ interface Answers {
   sources?: Record<string, PageBadge>;
   failBackground?: string;
   held?: Promise<void>;
+  namesHeld?: Promise<void>;
   nameChecks?: NameChecks;
   onFileList?: () => void;
   fileListsUnreachable?: boolean;
@@ -60,6 +61,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     sent.push(request);
     if (answers.failBackground) throw new Error(answers.failBackground);
     await answers.held;
+    if (request.type === 'check-release') await answers.namesHeld;
     switch (request.type) {
       case 'check-hashes': {
         const found: Record<string, PageBadge> = {};
@@ -479,6 +481,20 @@ describe('a numbered list with magnets', () => {
     expect(page.ticks).toEqual([]);
   });
 
+  test('a row that leaves the page while qui answers by hash gets no name check', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.document.querySelector('tr[data-torrent-id="102"]')!.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual([UNSEEN]);
+  });
+
   test('stop ends the wait after an add', async () => {
     const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;
@@ -675,6 +691,39 @@ describe('a numbered list without magnets', () => {
     await page.settled();
 
     expect(page.sent.filter((r) => r.type === 'check-release').length).toBeLessThan(names.length);
+  });
+
+  test('name checks waiting their turn are not sent for rows that left the page', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `Show.Number.${i + 1}.S01.1080p.WEB-DL.DDP5.1.H.264-GRP`);
+    const rows = names.map((name, i) => `<tr class="torrent-search--list__row" data-torrent-id="${301 + i}">
+      <td class="torrent-search--list__overview"><div><a class="torrent-search--list__name" href="https://list.test/torrents/${301 + i}">${name}</a></div></td>
+      <td class="torrent-search--list__buttons"><a class="form__standard-icon-button" href="https://list.test/torrents/download/${301 + i}" title="Download">DL</a></td>
+      <td class="torrent-search--list__size"><span>9.8 GiB</span></td>
+    </tr>`).join('');
+    let letGo = () => {};
+    const namesHeld = new Promise<void>((resolve) => { letGo = resolve; });
+    const page = load(`<!DOCTYPE html><html><body><table class="data-table torrent-search--list__table"><tbody>${rows}</tbody></table></body></html>`,
+      'https://list.test/torrents', { namesHeld });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    const asked = page.sent.filter((r) => r.type === 'check-release').map((r) => r.name);
+    expect(asked.length).toBeLessThan(names.length);
+
+    const left = names.filter((n) => !asked.includes(n))
+      .map((name) => page.document.querySelector(`a[href$="/torrents/${301 + names.indexOf(name)}"]`)!.closest('tr')!);
+    const body = left[0]!.parentElement!;
+    for (const row of left) row.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual(asked);
+
+    body.append(left[0]!);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual([...asked, names[asked.length]]);
   });
 
   test('a name selector overrides the guessed name', async () => {
