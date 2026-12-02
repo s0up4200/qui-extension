@@ -583,13 +583,13 @@ describe('page checks', () => {
     });
   });
 
-  test('opens a torrent in qui on its instance page, with the table filtered to it', async () => {
+  test('opens a torrent in qui on its instance page, with the table filtered to its name so its cross-seeds show too', async () => {
     const opened: string[] = [];
     const { handlers } = setup({ pages: pages({ openTab: async (url) => { opened.push(url); } }) });
 
-    await handleRequest(handlers, { type: 'open-torrent-in-qui', instanceId: '3', hash: 'abcdef' });
+    await handleRequest(handlers, { type: 'open-torrent-in-qui', instanceId: '3', hash: 'abcdef', name: 'Some Show S01 1080p' });
 
-    expect(opened).toEqual(['https://qui.test/instances/3?q=abcdef&torrent=abcdef']);
+    expect(opened).toEqual(['https://qui.test/instances/3?q=Some+Show+S01+1080p&torrent=abcdef']);
   });
 
   test('a badge click opens the cross-seed picker in the tab and frame that sent it', async () => {

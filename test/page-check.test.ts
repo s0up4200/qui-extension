@@ -214,7 +214,7 @@ describe('a numbered list with magnets', () => {
     page.click('102');
 
     expect(page.sent).toEqual([
-      { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH },
+      { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH, name: SHOW },
       { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
     ]);
   });
@@ -261,7 +261,7 @@ describe('a numbered list with magnets', () => {
 
     page.click('102');
 
-    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: MOVIE }]);
   });
 
   test('rows that the page shows again are not sent again, and only the new row is checked', async () => {
@@ -580,7 +580,7 @@ describe('a numbered list without magnets', () => {
     ]);
     page.sent.length = 0;
     page.click('201');
-    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: OTHER }]);
     expect(page.ticks).toEqual([]);
   });
 
@@ -720,7 +720,7 @@ describe('a numbered list with no download links', () => {
 
     page.sent.length = 0;
     page.click('301');
-    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: SHOW }]);
   });
 });
 

@@ -332,15 +332,15 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   function clickAction(row: TorrentRow, badge: ShownBadge): (() => Promise<unknown>) | null {
-    const openInQui = (hash: string) => () => deps.send({ type: 'open-torrent-in-qui', instanceId: badge.instanceId, hash });
+    const openInQui = (hash: string, name: string) => () => deps.send({ type: 'open-torrent-in-qui', instanceId: badge.instanceId, hash, name });
     const openPicker = row.fileUrl
       ? () => deps.send({ type: 'open-cross-seed-from-page', linkUrl: row.fileUrl!, instanceId: badge.instanceId })
       : null;
     switch (badge.kind) {
       case 'have-torrent':
-        return openInQui(badge.hash);
+        return openInQui(badge.hash, badge.torrentName);
       case 'has-release':
-        return (badge.ready && openPicker) || openInQui(badge.hash);
+        return (badge.ready && openPicker) || openInQui(badge.hash, badge.torrentName);
       case 'episodes':
         return openPicker;
       default: {

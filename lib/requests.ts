@@ -222,9 +222,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       return { nameSelector, nameChecks };
     },
     'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),
-    'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
+    'open-torrent-in-qui': async ({ instanceId, hash, name }: { instanceId: string; hash: string; name: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);
-      url.searchParams.set('q', hash);
+      url.searchParams.set('q', name);
       url.searchParams.set('torrent', hash);
       try {
         await pages.openTab(url.href);
