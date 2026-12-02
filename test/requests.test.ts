@@ -685,12 +685,36 @@ describe('remembered answers', () => {
     await ask();
     await handleRequest(handlers, { type: 'apply-one-time-path', pendingId: 'p', category: '', savePath: '/data' });
     await ask();
-    await answers.write([['x', 1]]);
+    await answers.lookup().write([['x', 1]]);
     await handleRequest(handlers, { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' });
     await ask();
 
     expect(calls).toHaveLength(3);
-    expect((await answers.read(['x'])).size).toBe(0);
+    expect((await answers.lookup().read(['x'])).size).toBe(0);
+  });
+
+  test('a check that qui answers after a new connection keeps nothing of the old server', async () => {
+    let answer = (_: unknown) => {};
+    const releases: string[] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async () => {
+          releases.push('asked');
+          if (releases.length === 1) await new Promise((resolve) => { answer = resolve; });
+          return [{ hash: 'AA', name: 'Old.Server.Torrent', matched_hashes: ['AA'] }];
+        },
+      }),
+      saveConnection: async () => ({ ok: true }) as never,
+    });
+
+    const late = handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await handleRequest(handlers, { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' });
+    answer(undefined);
+    await late;
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+
+    expect(releases).toEqual(['asked', 'asked', 'asked', 'asked']);
   });
 
   test('a source check asks each instance once per site, and names the torrent whose comment names the source', async () => {

@@ -75,8 +75,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     fresh: boolean,
     ask: (instance: api.Instance, missing: string[]) => Promise<Map<string, PageBadge>>,
   ): Promise<Record<string, PageBadge>> {
+    const lookup = answers.lookup();
     const keyOf = (key: string) => `${kind}:${key}`;
-    const known = fresh ? new Map<string, unknown>() : await answers.read(keys.map(keyOf));
+    const known = fresh ? new Map<string, unknown>() : await lookup.read(keys.map(keyOf));
     const found: Record<string, PageBadge> = {};
     for (const key of keys) {
       const badge = known.get(keyOf(key)) as PageBadge | undefined;
@@ -91,7 +92,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       if (reply.status === 'rejected') continue;
       for (const [key, badge] of reply.value) found[key] ??= badge;
     }
-    if (!failed) await answers.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
+    if (!failed) await lookup.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
     return found;
   }
 
@@ -165,8 +166,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
       exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
     'check-release': async ({ name, size, fresh = false }: { name: string; size?: PageSize; fresh?: boolean }): Promise<ReleaseCheck> => {
+      const lookup = answers.lookup();
       const key = `name:${size?.bytes ?? ''}:${size?.margin ?? ''}:${name}`;
-      const known = fresh ? undefined : (await answers.read([key])).get(key) as PageBadge | undefined;
+      const known = fresh ? undefined : (await lookup.read([key])).get(key) as PageBadge | undefined;
       if (known) return { badge: known, refused: false };
       const instances = await pages.instances();
       if (instances.length === 0) return { badge: NONE, refused: false };
@@ -176,7 +178,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       if (check.badge.kind === 'none' && !check.refused && isSeasonPack(name)) {
         check.badge = badgeFromSeasonPackCheck(await qui.checkSeasonPack({ name, instanceIds }), instances);
       }
-      if (!check.refused) await answers.write([[key, check.badge]]);
+      if (!check.refused) await lookup.write([[key, check.badge]]);
       return check;
     },
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {

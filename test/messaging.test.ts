@@ -15,7 +15,7 @@ test('a page request reaches its handler in the background and keeps the error k
   const unused = () => {
     throw new Error('not used in this test');
   };
-  const unusedCache = { read: unused, write: unused, clear: unused };
+  const unusedCache = { lookup: unused, clear: unused };
   listenForRequests(createRequestHandlers({
     qui: {
       getInstances: unused,

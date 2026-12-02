@@ -189,6 +189,16 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   let nameChecksRefused = false;
   let firstError: unknown = null;
   let stopped = false;
+  const timers = new Set<() => void>();
+
+  function every(ms: number, tick: () => void): () => void {
+    const cancel = deps.every(ms, tick);
+    const stopTimer = () => {
+      if (timers.delete(stopTimer)) cancel();
+    };
+    timers.add(stopTimer);
+    return stopTimer;
+  }
 
   function fileListName(torrentId: string): Promise<string | null> {
     let name = fileListNames.get(torrentId);
@@ -246,18 +256,18 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
-    if (ticket !== row.ticket) return false;
+    if (stopped || ticket !== row.ticket || rows.get(row.element) !== row) return false;
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
     const showsAdd = row.magnet?.hash || row.source ? badge.kind === 'have-torrent' : badge.kind !== 'none';
     if (showsAdd) row.addedRechecks = 0;
     const downloading = (badge.kind === 'has-release' || badge.kind === 'have-torrent') && !badge.ready;
     if (downloading || row.addedRechecks > 0) {
       pending.add(row);
-      stopRechecks ??= deps.every(RECHECK_MS, recheckPending);
+      stopRechecks ??= every(RECHECK_MS, recheckPending);
     } else {
       pending.delete(row);
     }
-    if (badge.kind === 'none' || stopped) return false;
+    if (badge.kind === 'none') return false;
     const { text, label, title, tone } = badgeView(badge);
     const host = document.createElement(BADGE_TAG);
     host.setAttribute(BADGE_ATTRIBUTE, badge.kind);
@@ -505,13 +515,14 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   return {
     ready,
     recheckLink(url) {
+      if (stopped) return;
       const matching = [...rows.values()].filter((row) => row.urls.has(url));
       for (const row of matching) {
         row.addedRechecks = ADDED_RECHECKS;
         forget(row);
       }
       void checkRows(matching.map((r) => r.element), 'added');
-      const stopSettle = deps.every(ADDED_SETTLE_MS, () => {
+      const stopSettle = every(ADDED_SETTLE_MS, () => {
         stopSettle();
         const waiting = matching.filter((row) => row.addedRechecks > 0);
         for (const row of waiting) forget(row);
@@ -523,7 +534,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       stopped = true;
       near.stop();
       mutations.disconnect();
-      stopRechecks?.();
+      for (const stopTimer of timers) stopTimer();
       for (const host of document.querySelectorAll(`[${BADGE_ATTRIBUTE}]`)) host.remove();
     },
   };

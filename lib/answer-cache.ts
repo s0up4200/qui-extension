@@ -7,10 +7,13 @@ export interface CacheStore {
 /** Each key, with its value and the time it was written. Oldest first. */
 export type CacheEntries = [key: string, value: unknown, written: number][];
 
-export interface AnswerCache {
-  /** The entries for these keys that have not expired. */
+export interface AnswerLookup {
   read(keys: string[]): Promise<Map<string, unknown>>;
   write(entries: [key: string, value: unknown][]): Promise<void>;
+}
+
+export interface AnswerCache {
+  lookup(): AnswerLookup;
   clear(): Promise<void>;
 }
 
@@ -24,6 +27,7 @@ export function createAnswerCache(
 ): AnswerCache {
   let loaded: Promise<Map<string, [unknown, number]>> | null = null;
   let saving: Promise<void> = Promise.resolve();
+  let clears = 0;
 
   function entries(): Promise<Map<string, [unknown, number]>> {
     loaded ??= store.get().then(
@@ -41,31 +45,39 @@ export function createAnswerCache(
 
   const fresh = (written: number) => now() - written < lifetimeMs;
 
+  async function read(keys: string[]): Promise<Map<string, unknown>> {
+    const map = await entries();
+    const found = new Map<string, unknown>();
+    for (const key of keys) {
+      const entry = map.get(key);
+      if (entry && fresh(entry[1])) found.set(key, entry[0]);
+    }
+    return found;
+  }
+
+  async function write(written: [key: string, value: unknown][], begun: number): Promise<void> {
+    if (written.length === 0) return;
+    const map = await entries();
+    if (begun !== clears) return;
+    const at = now();
+    for (const [key, value] of written) {
+      map.delete(key);
+      map.set(key, [value, at]);
+    }
+    for (const [key, [, time]] of map) {
+      if (map.size <= max && fresh(time)) break;
+      map.delete(key);
+    }
+    await save(map);
+  }
+
   return {
-    async read(keys) {
-      const map = await entries();
-      const found = new Map<string, unknown>();
-      for (const key of keys) {
-        const entry = map.get(key);
-        if (entry && fresh(entry[1])) found.set(key, entry[0]);
-      }
-      return found;
-    },
-    async write(written) {
-      if (written.length === 0) return;
-      const map = await entries();
-      const at = now();
-      for (const [key, value] of written) {
-        map.delete(key);
-        map.set(key, [value, at]);
-      }
-      for (const [key, [, time]] of map) {
-        if (map.size <= max && fresh(time)) break;
-        map.delete(key);
-      }
-      await save(map);
+    lookup() {
+      const begun = clears;
+      return { read, write: (written) => write(written, begun) };
     },
     async clear() {
+      clears++;
       const map = await entries();
       if (map.size === 0) return;
       map.clear();

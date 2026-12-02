@@ -30,6 +30,7 @@ interface Answers {
   fileLists?: Record<string, string>;
   sources?: Record<string, PageBadge>;
   failBackground?: string;
+  held?: Promise<void>;
 }
 
 const originalFetch = globalThis.fetch;
@@ -55,6 +56,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     requests.push(`background: ${request.type}`);
     sent.push(request);
     if (answers.failBackground) throw new Error(answers.failBackground);
+    await answers.held;
     switch (request.type) {
       case 'check-hashes': {
         const found: Record<string, PageBadge> = {};
@@ -279,6 +281,58 @@ describe('a numbered list with magnets', () => {
     const page = load('numbered-list.html', 'https://list.test/torrents', { failBackground: 'Could not reach qui.' });
     await expect(page.check.ready).rejects.toThrow('Could not reach qui.');
     expect(page.badges()).toEqual([]);
+  });
+
+  function holdAnswers() {
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    return { held, letGo };
+  }
+
+  test('an answer that comes after stop draws no badge and starts no recheck', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) }, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.check.stop();
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges()).toEqual([]);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a row that leaves the page while its answer is on the way is not checked again', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) }, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.document.querySelector('tr[data-torrent-id="102"]')!.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges().map((b) => b.row)).toEqual(['101']);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('stop ends the wait after an add', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+    expect(page.ticks.length).toBeGreaterThan(0);
+
+    page.check.stop();
+    page.sent.length = 0;
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+
+    expect(page.sent).toEqual([]);
+    expect(page.ticks).toEqual([]);
   });
 
   test('stop removes the badges', async () => {
