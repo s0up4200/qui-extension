@@ -22,9 +22,11 @@ export const NONE: PageBadge = { kind: 'none' };
 export function badgesFromDuplicates(instance: Instance, duplicates: DuplicateTorrent[]): Map<string, PageBadge> {
   const badges = new Map<string, PageBadge>();
   for (const torrent of duplicates) {
+    const hash = torrent.hash.toLowerCase();
     for (const matched of torrent.matched_hashes ?? []) {
-      const hash = matched.toLowerCase();
-      badges.set(hash, { kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash, torrentName: torrent.name, ready: true });
+      badges.set(matched.toLowerCase(), {
+        kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash, torrentName: torrent.name, ready: true,
+      });
     }
   }
   return badges;

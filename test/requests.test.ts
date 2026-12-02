@@ -337,6 +337,25 @@ describe('page checks', () => {
     });
   });
 
+  test('a magnet that matches a held torrent by its other hash opens the held torrent', async () => {
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId) => instanceId === '3'
+          ? [{ hash: 'C0FFEE', name: 'Film.2020.1080p-GRP', matched_hashes: ['ABCDEF'] }]
+          : [],
+      }),
+    });
+
+    const response = await handleRequest(handlers, { type: 'check-hashes', hashes: ['abcdef'] });
+
+    expect(response).toEqual({
+      success: true,
+      data: {
+        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'c0ffee', torrentName: 'Film.2020.1080p-GRP', ready: true },
+      },
+    });
+  });
+
   test('an instance that fails the hash check leaves the badges of the others', async () => {
     const { handlers } = setup({
       qui: qui({
