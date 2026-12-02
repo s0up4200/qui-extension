@@ -162,6 +162,18 @@ export function fileListAddress(pageUrl: string, torrentId: string): string {
   return url.href;
 }
 
+export function placeBadge(badge: Element, row: Element, name: Element | undefined, anchor: Element): void {
+  if (name?.isConnected && row.contains(name) && name !== row) {
+    const display = name.ownerDocument.defaultView?.getComputedStyle(name).display;
+    if (display && display !== 'inline') name.append(badge);
+    else name.after(badge);
+  } else if (anchor.isConnected && row.contains(anchor) && anchor !== row) {
+    anchor.after(badge);
+  } else {
+    row.append(badge);
+  }
+}
+
 export function readLayout(document: Document): PageLayout {
   const page = new URL(document.URL);
   const h1 = document.querySelector('h1');

@@ -1,6 +1,6 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, RequestResult } from './requests';
-import { folderName, readLayout } from './page-layouts';
+import { folderName, placeBadge, readLayout } from './page-layouts';
 import type { Magnet } from './torrent-links';
 
 type PageRequest = 'check-hashes' | 'check-release' | 'check-sources' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
@@ -270,9 +270,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
     shadow.append(style, button);
     const named = row.fileListId ? null : layout.rowName(row.element, row.urls, nameSelector);
-    const anchor = named?.element ?? row.anchor;
-    if (anchor.isConnected && row.element.contains(anchor) && anchor !== row.element) anchor.after(host);
-    else row.element.append(host);
+    placeBadge(host, row.element, named?.element, row.anchor);
     return true;
   }
 

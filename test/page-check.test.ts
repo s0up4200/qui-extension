@@ -447,6 +447,20 @@ describe('a numbered list with no download links', () => {
   });
 });
 
+describe('a list whose name links are laid out as boxes', () => {
+  test('puts the badge inside the name, after its text, so it stays on the name line', async () => {
+    const page = load('numbered-flex-names.html', 'https://list.test/torrents/similar/1', {
+      sources: { 'list.test:401': have('beef', 'Some.Film.2026.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP') },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const host = page.document.querySelector('[data-qui-badge]')!;
+    expect(host.parentElement?.localName).toBe('a');
+    expect(host.previousSibling?.textContent).toBe('Some.Film.2026.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP');
+  });
+});
+
 describe('the page of one torrent', () => {
   test('names the torrent from its heading and size label, and puts the badge after the download link', async () => {
     const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {
