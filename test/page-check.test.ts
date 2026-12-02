@@ -403,7 +403,7 @@ describe('a numbered list without magnets', () => {
     await page.settled();
     expect(page.badges()).toEqual([]);
 
-    sources['list.test:203'] = { ...have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE'), ready: false };
+    sources['list.test:203'] = { kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'beef', torrentName: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', ready: false };
     page.ticks[0]!();
     await page.settled();
     expect(page.badges()).toMatchObject([{ row: '203', label: 'You have this torrent', tone: 'pending' }]);
