@@ -210,13 +210,21 @@ export function placeBadge(badge: Element, row: Element, label: Element | undefi
 }
 
 export function readLayout(document: Document): PageLayout {
-  const page = new URL(document.URL);
-  const h1 = document.querySelector('h1');
-  const heading = h1 ? textOf(h1) : '';
-  let single: { row: Element | null; name: string } | undefined;
+  let facts: { address: string; page: URL; single?: { row: Element | null; name: string } } | undefined;
   const unnamed = new WeakSet<Element>();
 
+  function current(): { page: URL; single?: { row: Element | null; name: string } } {
+    if (facts?.address !== document.URL) facts = { address: document.URL, page: new URL(document.URL) };
+    return facts;
+  }
+
+  function heading(): string {
+    const h1 = document.querySelector('h1');
+    return h1 ? textOf(h1) : '';
+  }
+
   function shapeOf(link: HTMLAnchorElement): { shape: Shape; url: URL; download: boolean } | null {
+    const page = current().page;
     const url = hrefOf(link, page);
     if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
     const shape = SHAPES.find((s) => s.download(url, page));
@@ -227,24 +235,25 @@ export function readLayout(document: Document): PageLayout {
 
   // A page with one download link is the page of that torrent: its heading names it.
   function singleTorrent(): { row: Element | null; name: string } {
-    if (!single) {
+    const known = current();
+    if (!known.single) {
       const downloads = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
         .filter((link) => link.href.startsWith('magnet:') || shapeOf(link)?.download);
       const best = [...document.querySelectorAll('h1')].map(textOf)
         .map((name) => ({ name, score: releaseNameScore(name) }))
         .sort((a, b) => b.score - a.score)[0];
-      single = downloads.length === 1 && best && best.score >= RELEASE_NAME_MIN_SCORE
+      known.single = downloads.length === 1 && best && best.score >= RELEASE_NAME_MIN_SCORE
         ? { row: downloads[0]!.closest('tr, li') ?? downloads[0]!, name: best.name }
         : { row: null, name: '' };
     }
-    return single;
+    return known.single;
   }
 
   function guess(row: Element, ownLinks: ReadonlySet<string>): { name: string; element: Element } | null {
     let best: { name: string; element: Element; score: number } | null = null;
     for (const element of row.querySelectorAll(NAME_CANDIDATES)) {
       if (ownLinks.has((element as HTMLAnchorElement).href)) continue;
-      const url = hrefOf(element, page);
+      const url = hrefOf(element, current().page);
       const bonus = url && SHAPES.some((shape) => shape.details(url)) ? DETAILS_LINK_BONUS : 0;
       for (const name of [textOf(element), element.getAttribute('title')?.trim() ?? '']) {
         const score = releaseNameScore(name) + bonus;
@@ -255,10 +264,10 @@ export function readLayout(document: Document): PageLayout {
   }
 
   function withBuiltName(found: { name: string; element?: Element }): RowName {
-    const url = found.element && hrefOf(found.element, page);
+    const url = found.element && hrefOf(found.element, current().page);
     if (!url) return found;
     for (const shape of SHAPES) {
-      const built = shape.details(url) ? shape.buildName?.(url, found.name, heading) : null;
+      const built = shape.details(url) ? shape.buildName?.(url, found.name, heading()) : null;
       if (built) return { name: built, element: found.element };
     }
     return found;
@@ -284,6 +293,7 @@ export function readLayout(document: Document): PageLayout {
       if (!found) return null;
       const { shape, url, download } = found;
       if (!download) return { row: link.closest('tr, li') ?? link, anchor: link, details: true };
+      const page = current().page;
       const row = link.closest('tr, li') ?? link;
       if (shape.unnamedRows) unnamed.add(row);
       return {

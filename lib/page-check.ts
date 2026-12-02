@@ -264,13 +264,25 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
     if (sweep) {
       for (const [element, row] of rows) {
-        if (element.isConnected) continue;
-        rows.delete(element);
-        pending.delete(row);
-        for (const link of row.links) seenLinks.delete(link);
+        if (!element.isConnected) dropRow(row);
       }
     }
     return found;
+  }
+
+  function dropRow(row: TorrentRow): void {
+    rows.delete(row.element);
+    pending.delete(row);
+    checked.delete(row.element);
+    for (const link of row.links) seenLinks.delete(link);
+  }
+
+  function rowOf(node: Node): TorrentRow | undefined {
+    for (let element = node instanceof view.Element ? node : node.parentElement; element; element = element.parentElement) {
+      const row = rows.get(element);
+      if (row) return row;
+    }
+    return undefined;
   }
 
   function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
@@ -470,8 +482,24 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   const isOurs = (node: Node) => node instanceof view.Element && node.hasAttribute(BADGE_ATTRIBUTE);
   let rescan: { sweep: boolean } | null = null;
   const mutations = new view.MutationObserver((records) => {
-    const added = records.some((r) => [...r.addedNodes].some((n) => !isOurs(n)));
-    const removed = records.some((r) => [...r.removedNodes].some((n) => !isOurs(n)));
+    let added = false;
+    let removed = false;
+    for (const record of records) {
+      if (record.type === 'childList') {
+        added ||= [...record.addedNodes].some((n) => !isOurs(n));
+        removed ||= [...record.removedNodes].some((n) => !isOurs(n));
+        continue;
+      }
+      const row = rowOf(record.target);
+      if (row) {
+        dropRow(row);
+        row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
+        added = true;
+      } else if (record.target instanceof view.Element) {
+        seenLinks.delete(record.target);
+        added = true;
+      }
+    }
     if (!added && !removed) return;
     if (rescan) {
       rescan.sweep ||= removed;
@@ -491,7 +519,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     firstPass = null;
   }
   for (const row of initial) near.observe(row.element);
-  mutations.observe(document.body, { childList: true, subtree: true });
+  mutations.observe(document, {
+    childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'data-releasename'],
+  });
+  let endPick: (() => void) | null = null;
 
   function pick(): Promise<PickResult> {
     if (rows.size === 0) return Promise.resolve({ ok: false, reason: 'no-rows' });
@@ -502,6 +533,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         + 'outline: 2px solid oklch(0.623 0.188 260); background: oklch(0.623 0.188 260 / 0.15); display: none;';
       document.body.append(overlay);
       const finish = (result: PickResult) => {
+        endPick = null;
         document.removeEventListener('mousemove', move, true);
         document.removeEventListener('click', click, true);
         document.removeEventListener('keydown', key, true);
@@ -536,6 +568,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       document.addEventListener('mousemove', move, true);
       document.addEventListener('click', click, true);
       document.addEventListener('keydown', key, true);
+      endPick = () => finish({ ok: false, reason: 'cancelled' });
     });
   }
 
@@ -559,6 +592,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     pick,
     stop() {
       stopped = true;
+      endPick?.();
       near.stop();
       mutations.disconnect();
       for (const stopTimer of timers) stopTimer();
