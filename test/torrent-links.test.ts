@@ -6,7 +6,7 @@ describe('parseMagnet', () => {
     expect(parseMagnet('magnet:?xt=urn:btih:C12FE1C06BBA254A9DC9F519B335AA7C1367A88A&dn=Some.Film.2020&xl=1048576')).toEqual({
       hash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a',
       name: 'Some.Film.2020',
-      size: 1048576,
+      size: { bytes: 1048576, margin: 0 },
     });
   });
 
@@ -26,10 +26,12 @@ describe('parseMagnet', () => {
 });
 
 describe('parseSize', () => {
-  test('reads the first size and counts in powers of 1024', () => {
-    expect(parseSize('12 seeders · 4.37 GiB · 2 days ago')).toBe(Math.round(4.37 * 1024 ** 3));
-    expect(parseSize('412,73 MB')).toBe(Math.round(412.73 * 1024 ** 2));
-    expect(parseSize('1 TB')).toBe(1024 ** 4);
+  test('reads the first size, counts in powers of 1024, and keeps the rounding of its last digit', () => {
+    expect(parseSize('12 seeders · 4.37 GiB · 2 days ago'))
+      .toEqual({ bytes: Math.round(4.37 * 1024 ** 3), margin: Math.floor(0.005 * 1024 ** 3) });
+    expect(parseSize('412,73 MB')).toEqual({ bytes: Math.round(412.73 * 1024 ** 2), margin: Math.floor(0.005 * 1024 ** 2) });
+    expect(parseSize('1 TB')).toEqual({ bytes: 1024 ** 4, margin: 0.5 * 1024 ** 4 });
+    expect(parseSize('900 B')).toEqual({ bytes: 900, margin: 0 });
   });
 
   test('a row without a size has none', () => {

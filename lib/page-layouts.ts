@@ -1,4 +1,4 @@
-import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource, type Magnet } from './torrent-links';
+import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource, type Magnet, type PageSize } from './torrent-links';
 
 export interface FoundLink {
   row: Element;
@@ -21,7 +21,7 @@ export interface RowName {
 export interface PageLayout {
   torrentLink(link: HTMLAnchorElement): FoundLink | null;
   rowName(row: Element, ownLinks: ReadonlySet<string>, selector: string): RowName | null;
-  rowSize(row: Element, skip: Element | undefined): number | undefined;
+  rowSize(row: Element, skip: Element | undefined): PageSize | undefined;
   folderOnPage(torrentId: string): string | null | undefined;
 }
 
@@ -123,11 +123,11 @@ function statedName(row: Element): string {
   return row.getAttribute(STATED_NAME)?.trim() ?? '';
 }
 
-function exactSize(row: Element): number | undefined {
+function exactSize(row: Element): PageSize | undefined {
   for (const element of row.querySelectorAll('[title]')) {
     const found = EXACT_SIZE.exec(element.getAttribute('title')!.trim());
-    const size = found ? Number(found[1]!.replace(/[,.\s]/g, '')) : NaN;
-    if (Number.isSafeInteger(size) && size > 0) return size;
+    const bytes = found ? Number(found[1]!.replace(/[,.\s]/g, '')) : NaN;
+    if (Number.isSafeInteger(bytes) && bytes > 0) return { bytes, margin: 0 };
   }
   return undefined;
 }
@@ -143,7 +143,7 @@ function textOutside(row: Element, skip: Element | undefined): string {
   return parts.join(' ');
 }
 
-function labelledSize(document: Document): number | undefined {
+function labelledSize(document: Document): PageSize | undefined {
   for (const label of document.querySelectorAll('dt, th')) {
     if (!SIZE_LABEL.test(textOf(label))) continue;
     const value = label.nextElementSibling;

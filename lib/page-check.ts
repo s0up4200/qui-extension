@@ -1,7 +1,7 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, RequestResult } from './requests';
 import { folderName, placeBadge, readLayout } from './page-layouts';
-import type { Magnet } from './torrent-links';
+import type { Magnet, PageSize } from './torrent-links';
 
 type PageRequest = 'check-hashes' | 'check-release' | 'check-sources' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
 
@@ -56,7 +56,7 @@ interface TorrentRow {
 
 interface ReleaseQuery {
   name: string;
-  size?: number;
+  size?: PageSize;
 }
 
 const NAME_CHECKS_AT_ONCE = 6;
@@ -317,7 +317,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   function nameBadge(row: TorrentRow, query: ReleaseQuery, recheck: boolean): Promise<PageBadge> {
-    const key = `${query.name}\n${query.size ?? ''}`;
+    const key = `${query.name}\n${query.size?.bytes ?? ''}\n${query.size?.margin ?? ''}`;
     row.releaseKey = key;
     let badge = releaseBadges.get(key);
     if (!badge) {

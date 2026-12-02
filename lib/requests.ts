@@ -5,7 +5,7 @@ import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed'
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
-import { commentSources, splitSource } from './torrent-links';
+import { commentSources, splitSource, type PageSize } from './torrent-links';
 
 export interface RequestSender {
   tabId?: number;
@@ -164,14 +164,14 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
         badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
     'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
       exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
-    'check-release': async ({ name, size, fresh = false }: { name: string; size?: number; fresh?: boolean }): Promise<ReleaseCheck> => {
-      const key = `name:${size ?? ''}:${name}`;
+    'check-release': async ({ name, size, fresh = false }: { name: string; size?: PageSize; fresh?: boolean }): Promise<ReleaseCheck> => {
+      const key = `name:${size?.bytes ?? ''}:${size?.margin ?? ''}:${name}`;
       const known = fresh ? undefined : (await answers.read([key])).get(key) as PageBadge | undefined;
       if (known) return { badge: known, refused: false };
       const instances = await pages.instances();
       if (instances.length === 0) return { badge: NONE, refused: false };
-      const answer = await qui.checkRelease({ name, size, instanceIds: instances.map((i) => i.id) });
-      const check = { badge: badgeFromReleaseCheck(answer, instances), refused: isRefusal(answer) };
+      const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
+      const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
       if (!check.refused) await answers.write([[key, check.badge]]);
       return check;
     },

@@ -6,6 +6,7 @@ import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
 import { createRequestHandlers, handleRequest, type RequestDeps } from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
+import type { PageSize } from '../lib/torrent-links';
 
 // The connection module keeps its settings in browser storage.
 const originalBrowser = Reflect.get(globalThis, 'browser');
@@ -290,7 +291,7 @@ describe('save-connection', () => {
 describe('page checks', () => {
   const name = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
 
-  async function checkName(status: number, body: unknown, params: { name: string; size?: number } = { name }) {
+  async function checkName(status: number, body: unknown, params: { name: string; size?: PageSize } = { name }) {
     const asked: unknown[] = [];
     const { handlers } = setup({
       qui: qui({
@@ -371,8 +372,50 @@ describe('page checks', () => {
   });
 
   test('the name check asks only the enabled instances and sends the size', async () => {
-    const { asked } = await checkName(404, { canCrossSeed: false, matches: [], recommendation: 'skip' }, { name, size: 5_000 });
+    const { asked } = await checkName(404, { canCrossSeed: false, matches: [], recommendation: 'skip' }, { name, size: { bytes: 5_000, margin: 0 } });
     expect(asked).toEqual([{ name, size: 5_000, instanceIds: ['1', '3'] }]);
+  });
+
+  describe('a size match', () => {
+    const GiB = 1024 ** 3;
+    const stated = { bytes: 8_534_497_185, margin: 0 };
+    const shown = { bytes: Math.round(7.95 * GiB), margin: Math.floor(0.005 * GiB) };
+    const percentApart = (page: number, held: number) => (Math.abs(page - held) / held) * 100;
+    const heldBy = (sizeDiff: number, size: PageSize) =>
+      checkName(200, { canCrossSeed: true, matches: [match({ sizeDiff })], recommendation: 'download' }, { name, size });
+
+    test('another file, 100 MB smaller than the size that the page states, gives no badge', async () => {
+      const { badge } = await heldBy(percentApart(stated.bytes, Math.round(7.85 * GiB)), stated);
+      expect(badge).toEqual({ kind: 'none' });
+    });
+
+    test('a few extra small files on top of the stated size still give the badge', async () => {
+      const { badge } = await heldBy(percentApart(stated.bytes, stated.bytes - 4096), stated);
+      expect(badge).toMatchObject({ kind: 'has-release' });
+    });
+
+    test('a size that the page rounds gets the rounding as room', async () => {
+      const inside = await heldBy(percentApart(shown.bytes, shown.bytes + shown.margin), shown);
+      const outside = await heldBy(percentApart(shown.bytes, shown.bytes - shown.margin - 2 * 1024 ** 2), shown);
+      expect(inside.badge).toMatchObject({ kind: 'has-release' });
+      expect(outside.badge).toEqual({ kind: 'none' });
+    });
+
+    test('a size difference that is not a number gives no badge', async () => {
+      const { badge } = await checkName(200, {
+        canCrossSeed: true, matches: [match({ sizeDiff: 'small' }), match({ matchType: 'exact', sizeDiff: undefined })], recommendation: 'download',
+      }, { name, size: stated });
+      expect(badge).toEqual({ kind: 'none' });
+    });
+
+    test('a match of another size does not hide a match of the same size', async () => {
+      const { badge } = await checkName(200, {
+        canCrossSeed: true,
+        matches: [match({ torrentHash: 'other', sizeDiff: 1.25 }), match({ instanceId: 3, instanceName: 'nas', matchType: 'exact', sizeDiff: undefined })],
+        recommendation: 'download',
+      }, { name, size: stated });
+      expect(badge).toMatchObject({ kind: 'has-release', instanceId: '3' });
+    });
   });
 
   test('a ready match backed by a size gives a green "qui has this release"', async () => {
@@ -539,13 +582,14 @@ describe('remembered answers', () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake });
 
-    const first = await handleRequest(handlers, { type: 'check-release', name, size: 5 });
-    const second = await handleRequest(handlers, { type: 'check-release', name, size: 5 });
-    await handleRequest(handlers, { type: 'check-release', name, size: 6 });
-    await handleRequest(handlers, { type: 'check-release', name, size: 5, fresh: true });
+    const first = await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+    const second = await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+    await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 6, margin: 0 } });
+    await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 1 } });
+    await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 }, fresh: true });
 
     expect(second).toEqual(first);
-    expect(calls).toEqual([`release ${name}`, `release ${name}`, `release ${name}`]);
+    expect(calls).toEqual([`release ${name}`, `release ${name}`, `release ${name}`, `release ${name}`]);
   });
 
   test('a refused name check is not kept', async () => {

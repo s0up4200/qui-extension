@@ -178,8 +178,8 @@ describe('a numbered list with magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'check-hashes', hashes: [SHOW_HASH, '2'.repeat(40), '3'.repeat(40)] },
-      { type: 'check-release', name: MOVIE, size: 70000000000 },
-      { type: 'check-release', name: UNSEEN, size: 5000000000 },
+      { type: 'check-release', name: MOVIE, size: { bytes: 70000000000, margin: 0 } },
+      { type: 'check-release', name: UNSEEN, size: { bytes: 5000000000, margin: 0 } },
     ]);
   });
 
@@ -214,7 +214,7 @@ describe('a numbered list with magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'check-hashes', hashes: ['4'.repeat(40)] },
-      { type: 'check-release', name: 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP', size: 5000000000 },
+      { type: 'check-release', name: 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP', size: { bytes: 5000000000, margin: 0 } },
     ]);
     expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
   });
@@ -232,7 +232,7 @@ describe('a numbered list with magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'check-hashes', hashes: ['3'.repeat(40)], fresh: true },
-      { type: 'check-release', name: UNSEEN, size: 5000000000, fresh: true },
+      { type: 'check-release', name: UNSEEN, size: { bytes: 5000000000, margin: 0 }, fresh: true },
     ]);
     expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'qui has this release', tone: 'pending' });
   });
@@ -309,9 +309,9 @@ describe('a numbered list without magnets', () => {
 
     expect(page.sent).toEqual([
       sourceCheck('list.test:201', 'list.test:202', 'list.test:203'),
-      { type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) },
-      { type: 'check-release', name: BIG, size: 30 * GiB },
-      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: 8 * GiB },
+      { type: 'check-release', name: OTHER, size: { bytes: Math.round(9.8 * GiB), margin: Math.floor(0.05 * GiB) } },
+      { type: 'check-release', name: BIG, size: { bytes: 30 * GiB, margin: GiB / 2 } },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: { bytes: 8 * GiB, margin: GiB / 2 } },
     ]);
     expect(page.badges()).toEqual([
       { row: '201', label: 'qui has this release', title: `seedbox: ${OTHER} (still downloading)`, tone: 'pending', after: OTHER },
@@ -366,7 +366,7 @@ describe('a numbered list without magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'check-sources', sources: ['list.test:201'], fresh: true },
-      { type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB), fresh: true },
+      { type: 'check-release', name: OTHER, size: { bytes: Math.round(9.8 * GiB), margin: Math.floor(0.05 * GiB) }, fresh: true },
     ]);
     expect(page.badges()).toMatchObject([{ row: '201', tone: 'ready' }]);
     page.ticks[0]!();
@@ -465,8 +465,8 @@ describe('a numbered list with no download links', () => {
     await page.settled();
 
     expect(page.sent).toEqual([
-      { type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) },
-      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: 8 * GiB },
+      { type: 'check-release', name: SHOW, size: { bytes: Math.round(1.43 * GiB), margin: Math.floor(0.005 * GiB) } },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: { bytes: 8 * GiB, margin: GiB / 2 } },
     ]);
     expect(page.badges().map((b) => [b.row, b.after])).toEqual([['301', SHOW]]);
 
@@ -516,7 +516,7 @@ describe('the page of one torrent', () => {
     expect(summary).toMatchObject({ rows: 1, badges: 1 });
     expect(page.sent).toEqual([
       sourceCheck('list.test:301'),
-      { type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) },
+      { type: 'check-release', name: SHOW, size: { bytes: Math.round(1.43 * GiB), margin: Math.floor(0.005 * GiB) } },
     ]);
     const host = page.document.querySelector('#download [data-qui-badge]');
     expect(host?.previousElementSibling?.textContent).toBe('Download');
@@ -536,8 +536,8 @@ describe('a list whose rows show a format line under the page title', () => {
 
     expect(page.sent).toEqual([
       sourceCheck('format.test:501', 'format.test:502'),
-      { type: 'check-release', name: DV, size: Math.round(25.05 * GiB) },
-      { type: 'check-release', name: REPACK, size: Math.round(9.5 * GiB) },
+      { type: 'check-release', name: DV, size: { bytes: Math.round(25.05 * GiB), margin: Math.floor(0.005 * GiB) } },
+      { type: 'check-release', name: REPACK, size: { bytes: Math.round(9.5 * GiB), margin: Math.floor(0.005 * GiB) } },
     ]);
     expect(page.badges()).toMatchObject([{ row: 'resulttorrent501', label: 'qui has this release' }]);
     expectOnlyAllowedRequests(page.requests);
@@ -577,7 +577,7 @@ describe('an album page with file lists', () => {
     ]);
     expect(page.sent).toEqual([
       sourceCheck('album.test:1001', 'album.test:1002', 'album.test:1003'),
-      { type: 'check-release', name: FOLDER, size: Math.round(412.73 * MiB) },
+      { type: 'check-release', name: FOLDER, size: { bytes: Math.round(412.73 * MiB), margin: Math.floor(0.005 * MiB) } },
     ]);
     expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
     expectOnlyAllowedRequests(page.requests);
@@ -610,8 +610,8 @@ describe('an album page with file lists', () => {
 
     expect(page.sent).toEqual([
       sourceCheck('album.test:601', 'album.test:602'),
-      { type: 'check-release', name: STATED, size: 9876543210 },
-      { type: 'check-release', name: 'Some.Film.1979.720p.BluRay.x264-OTHER', size: Math.round(4.5 * GiB) },
+      { type: 'check-release', name: STATED, size: { bytes: 9876543210, margin: 0 } },
+      { type: 'check-release', name: 'Some.Film.1979.720p.BluRay.x264-OTHER', size: { bytes: Math.round(4.5 * GiB), margin: Math.floor(0.005 * GiB) } },
     ]);
     expect(page.badges()).toMatchObject([{ row: 'row601', label: 'qui has this release', after: 'x264 / MKV / Blu-ray / 1080p / GRP' }]);
     expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);

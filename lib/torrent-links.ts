@@ -1,7 +1,12 @@
+export interface PageSize {
+  bytes: number;
+  margin: number;
+}
+
 export interface Magnet {
   hash?: string;
   name?: string;
-  size?: number;
+  size?: PageSize;
 }
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -35,17 +40,21 @@ export function parseMagnet(href: string): Magnet | null {
   const name = params.get('dn')?.trim();
   if (name) magnet.name = name;
   const size = Number(params.get('xl'));
-  if (Number.isSafeInteger(size) && size > 0) magnet.size = size;
+  if (Number.isSafeInteger(size) && size > 0) magnet.size = { bytes: size, margin: 0 };
   return magnet;
 }
 
 const UNITS: Record<string, number> = { b: 0, kb: 1, kib: 1, mb: 2, mib: 2, gb: 3, gib: 3, tb: 4, tib: 4 };
 
-export function parseSize(text: string): number | undefined {
-  const found = /(\d+(?:[.,]\d+)?)\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\b/i.exec(text);
+export function parseSize(text: string): PageSize | undefined {
+  const found = /(\d+)(?:[.,](\d+))?\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\b/i.exec(text);
   if (!found) return undefined;
-  const value = Number(found[1]!.replace(',', '.'));
-  return Math.round(value * 1024 ** UNITS[found[2]!.toLowerCase()]!);
+  const fraction = found[2] ?? '';
+  const unit = 1024 ** UNITS[found[3]!.toLowerCase()]!;
+  return {
+    bytes: Math.round(Number(`${found[1]}.${fraction || '0'}`) * unit),
+    margin: Math.floor(unit * 0.5 * 10 ** -fraction.length),
+  };
 }
 
 const RELEASE_MARKS: [RegExp, number][] = [

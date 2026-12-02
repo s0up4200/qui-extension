@@ -41,7 +41,7 @@ describe('torrentLink', () => {
     </tr></table>`);
 
     expect(link('magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some.Film.2020&xl=10')).toMatchObject({
-      row: 'row', magnet: { hash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a', name: 'Some.Film.2020', size: 10 },
+      row: 'row', magnet: { hash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a', name: 'Some.Film.2020', size: { bytes: 10, margin: 0 } },
     });
     for (const [href, source] of [
       ['https://tracker.test/dl/Some.Show.S01.torrent?passkey=x', undefined],
@@ -134,7 +134,7 @@ describe('the page of one torrent', () => {
     const { named, sized } = page('https://tracker.test/torrents/7', TORRENT_PAGE);
 
     expect(named('row')).toEqual({ name: 'Some.Film.2025.1080p.WEB-DL.H.264-GRP', element: undefined });
-    expect(sized('row')).toBe(1.5 * 1024 ** 3);
+    expect(sized('row')).toEqual({ bytes: 1.5 * 1024 ** 3, margin: Math.floor(0.05 * 1024 ** 3) });
   });
 
   test('a page with more than one download link is a list, and its heading names no row', () => {
