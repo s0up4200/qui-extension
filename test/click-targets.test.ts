@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { allTargets, targetViews, toggleTarget } from '../lib/click-targets';
+import { allTargets, targetViews } from '../lib/click-targets';
 import type { CacheData } from '../lib/storage';
 
 const cache: CacheData = {
@@ -26,13 +26,6 @@ describe('targetViews', () => {
       ['No category', false],
     ]);
   });
-});
-
-test('toggleTarget adds a target once and removes it again', () => {
-  const added = toggleTarget([], seedbox);
-
-  expect(added).toEqual([seedbox]);
-  expect(toggleTarget(added, { ...seedbox })).toEqual([]);
 });
 
 test('allTargets lists no category and each category of each enabled instance', () => {

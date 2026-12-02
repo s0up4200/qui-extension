@@ -16,10 +16,6 @@ export function sameTarget(a: ClickTarget, b: ClickTarget): boolean {
   return a.instanceId === b.instanceId && a.category === b.category;
 }
 
-export function toggleTarget(targets: ClickTarget[], target: ClickTarget): ClickTarget[] {
-  return targets.some((t) => sameTarget(t, target)) ? targets.filter((t) => !sameTarget(t, target)) : [...targets, target];
-}
-
 export function targetLabel(target: ClickTarget, cache: CacheData, enabled: Instance[]): string {
   const category = target.category || 'No category';
   if (enabled.length === 1 && enabled[0]!.id === target.instanceId) return category;
