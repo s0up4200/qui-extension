@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { allTargets, clickChoices, targetViews } from '../lib/click-targets';
+import { allTargets, clickChoices, sameChoice, targetViews, type ClickChoice } from '../lib/click-targets';
 import type { CacheData } from '../lib/storage';
 
 const cache: CacheData = {
@@ -36,9 +36,10 @@ test('allTargets lists no category and each category of each enabled instance', 
 });
 
 describe('clickChoices', () => {
-  const views = targetViews([seedbox, { instanceId: '2', category: 'music' }, { instanceId: '1', category: 'tv' }], cache, cache.instances);
-  const shape = (positions: Parameters<typeof clickChoices>[1], enabled = cache.instances) =>
-    clickChoices(views, positions, enabled).map((c) => `${c.instance}: ${c.label}`);
+  const site = { automatic: true, clickTargets: [seedbox, { instanceId: '2', category: 'music' }, { instanceId: '1', category: 'tv' }] };
+  const shape = (positions: Parameters<typeof clickChoices>[3], enabled = cache.instances) =>
+    clickChoices(site, cache, enabled, positions).map((c) => `${c.instance}: ${c.label}`);
+  const none = { 'cross-seed': 'disabled', 'other-path': 'disabled' } as const;
 
   test('groups the targets by instance, with the actions at the ends that the menu settings name', () => {
     expect(shape({ 'cross-seed': 'top', 'other-path': 'bottom' })).toEqual([
@@ -54,13 +55,38 @@ describe('clickChoices', () => {
       .toEqual(['seedbox: Other path…', 'seedbox: movies', 'seedbox: tv']);
   });
 
-  test('an instance that is not enabled keeps its targets but gets no actions', () => {
-    expect(shape({ 'cross-seed': 'top', 'other-path': 'disabled' }, [cache.instances[0]!]))
-      .toEqual(['seedbox: Cross-seed in qui', 'seedbox: movies', 'seedbox: tv', '2: music']);
+  test('an instance that is not enabled keeps its targets, gone, but gets no actions', () => {
+    const choices = clickChoices(site, cache, [cache.instances[0]!], { 'cross-seed': 'top', 'other-path': 'disabled' });
+
+    expect(choices.map((c) => `${c.instance}: ${c.label}`))
+      .toEqual(['seedbox: Cross-seed in qui', 'seedbox: movies', 'seedbox: tv', 'nas: music']);
+    expect(choices.map((c) => c.kind === 'add' && c.gone)).toEqual([false, false, false, true]);
   });
 
-  test('each add names the index of its target', () => {
-    expect(clickChoices(views, { 'cross-seed': 'disabled', 'other-path': 'disabled' }, cache.instances)
-      .map((c) => c.kind === 'add' && c.target)).toEqual([0, 2, 1]);
+  test('each add names its target', () => {
+    expect(clickChoices(site, cache, cache.instances, none).map((c) => c.kind === 'add' && c.target))
+      .toEqual([seedbox, { instanceId: '1', category: 'tv' }, { instanceId: '2', category: 'music' }]);
+  });
+
+  test('a site that is not checked automatically has no click choices', () => {
+    expect(clickChoices({ ...site, automatic: false }, cache, cache.instances, { 'cross-seed': 'top', 'other-path': 'top' })).toEqual([]);
+  });
+});
+
+describe('sameChoice', () => {
+  const add = (instanceId: string, category: string): ClickChoice =>
+    ({ kind: 'add', target: { instanceId, category }, gone: false, label: 'any', instance: 'any' });
+  const act = (kind: 'cross-seed' | 'other-path', instanceId: string): ClickChoice =>
+    ({ kind, instanceId, label: 'any', instance: 'any' });
+
+  test('matches by kind, instance, and category, never by label', () => {
+    expect(sameChoice(add('1', 'tv'), { ...add('1', 'tv'), label: 'other' })).toBe(true);
+    expect(sameChoice(add('1', 'tv'), add('1', 'movies'))).toBe(false);
+    expect(sameChoice(add('1', 'tv'), add('2', 'tv'))).toBe(false);
+    expect(sameChoice(act('cross-seed', '1'), act('cross-seed', '1'))).toBe(true);
+    expect(sameChoice(act('cross-seed', '1'), act('other-path', '1'))).toBe(false);
+    expect(sameChoice(act('other-path', '1'), act('other-path', '2'))).toBe(false);
+    expect(sameChoice(add('1', ''), act('other-path', '1'))).toBe(false);
+    expect(sameChoice(act('other-path', '1'), add('1', ''))).toBe(false);
   });
 });

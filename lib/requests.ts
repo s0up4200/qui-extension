@@ -4,7 +4,7 @@ import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
-import type { ClickChoice, ClickTarget, TargetView } from './click-targets';
+import { sameChoice, type ClickChoice, type ClickTarget } from './click-targets';
 import type { PickResult } from './page-check';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, stillDownloading, type PageBadge } from './page-badge';
 import { commentSources } from './page-layouts';
@@ -25,8 +25,7 @@ export const CONTENT_SCRIPT_REQUESTS = [
   'open-torrent-in-qui',
   'open-cross-seed-from-page',
   'save-pick',
-  'add-from-page',
-  'open-other-path-from-page',
+  'click-choice',
 ] as const satisfies readonly RequestName[];
 
 export type ContentScriptRequest = (typeof CONTENT_SCRIPT_REQUESTS)[number];
@@ -60,11 +59,10 @@ export interface PageDeps {
   removeSite(site: string): Promise<void>;
   pageAdded(link: PageLink): Promise<void>;
   nameSelector(pageUrl: string | undefined): Promise<string>;
-  clickTargets(pageUrl: string | undefined): Promise<TargetView[]>;
   clickChoices(pageUrl: string | undefined): Promise<ClickChoice[]>;
   openOtherPath(link: PageLink, instanceId: string): Promise<void>;
   setClickTargets(site: string, targets: ClickTarget[]): Promise<void>;
-  addFromPage(link: PageLink, target: TargetView): Promise<void>;
+  addFromPage(link: PageLink, target: ClickTarget): Promise<void>;
   savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
 }
 
@@ -111,6 +109,12 @@ export function errorMessage(err: unknown): string {
  * Every background request: a message from a page that asks the background to do one job.
  * The handler of a request is the only source of its parameters and its result type.
  */
+function pageLink(linkUrl: string, sender: RequestSender): PageLink {
+  if (sender.tabId === undefined) throw new Error('A click must come from a tab');
+  if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
+  return { tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl };
+}
+
 export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {
   async function exactBadges(
     kind: 'hash' | 'source',
@@ -240,25 +244,31 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
       return { nameSelector, nameChecks, clickChoices };
     },
-    'add-from-page': async ({ linkUrl, target }: { linkUrl: string; target: number }, sender: RequestSender = {}) => {
-      if (sender.tabId === undefined) throw new Error('A click must come from a tab');
-      if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
-      const view = (await pages.clickTargets(sender.url))[target];
-      if (!view) throw new Error('This site has no such click target');
-      if (view.gone) {
-        const message = `${view.label} no longer exists. Pick a new target in options.`;
+    'click-choice': async ({ linkUrl, choice }: { linkUrl: string; choice: ClickChoice }, sender: RequestSender = {}) => {
+      const link = pageLink(linkUrl, sender);
+      const current = (await pages.clickChoices(sender.url)).find((known) => sameChoice(known, choice));
+      if (!current) {
+        const message = 'The click choices of this site changed. Click the link again.';
         notify('Failed to Add Torrent', message);
         throw new Error(message);
       }
-      await pages.addFromPage({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, view);
-    },
-    'open-other-path-from-page': (
-      { linkUrl, instanceId }: { linkUrl: string; instanceId: string },
-      sender: RequestSender = {},
-    ) => {
-      if (sender.tabId === undefined) throw new Error('A click must come from a tab');
-      if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
-      return pages.openOtherPath({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, instanceId);
+      switch (current.kind) {
+        case 'add':
+          if (current.gone) {
+            const message = `${current.instance} / ${current.label} no longer exists. Pick a new target in options.`;
+            notify('Failed to Add Torrent', message);
+            throw new Error(message);
+          }
+          return pages.addFromPage(link, current.target);
+        case 'cross-seed':
+          return pages.openCrossSeed(link, current.instanceId);
+        case 'other-path':
+          return pages.openOtherPath(link, current.instanceId);
+        default: {
+          const unhandled: never = current;
+          return unhandled;
+        }
+      }
     },
     'set-click-targets': ({ site, targets }: { site: string; targets: ClickTarget[] }) => pages.setClickTargets(site, targets),
     'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),
@@ -277,8 +287,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       { linkUrl, instanceId }: { linkUrl: string; instanceId: string },
       sender: RequestSender = {},
     ) => {
-      if (sender.tabId === undefined) throw new Error('A badge click must come from a tab');
-      return pages.openCrossSeed({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, instanceId);
+      return pages.openCrossSeed(pageLink(linkUrl, sender), instanceId);
     },
     'want-automatic-site': ({ site }: { site: string }) => pages.wantAutomaticSite(site),
     'set-automatic-site': ({ site, on }: { site: string; on: boolean }) => pages.setAutomaticSite(site, on),

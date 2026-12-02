@@ -42,25 +42,33 @@ export function allTargets(cache: CacheData, enabled: Instance[]): ClickTarget[]
 export type ClickAction = 'cross-seed' | 'other-path';
 
 export type ClickChoice =
-  | { kind: 'add'; target: number; label: string; instance: string }
+  | { kind: 'add'; target: ClickTarget; gone: boolean; label: string; instance: string }
   | { kind: ClickAction; instanceId: string; label: string; instance: string };
 
 const ACTION_LABELS: Record<ClickAction, string> = { 'cross-seed': 'Cross-seed in qui', 'other-path': 'Other path…' };
 
+export function sameChoice(a: ClickChoice, b: ClickChoice): boolean {
+  if (a.kind === 'add' || b.kind === 'add') return a.kind === 'add' && b.kind === 'add' && sameTarget(a.target, b.target);
+  return a.kind === b.kind && a.instanceId === b.instanceId;
+}
+
 export function clickChoices(
-  views: TargetView[],
-  positions: Record<ClickAction, MenuPosition>,
+  site: { automatic: boolean; clickTargets: ClickTarget[] },
+  cache: CacheData,
   enabled: Instance[],
+  positions: Record<ClickAction, MenuPosition>,
 ): ClickChoice[] {
+  if (!site.automatic) return [];
+  const views = targetViews(site.clickTargets, cache, enabled);
   const actionsAt = (end: MenuPosition) => (['cross-seed', 'other-path'] as const).filter((action) => positions[action] === end);
   const instanceIds = [...new Set(views.map((view) => view.target.instanceId))];
   return instanceIds.flatMap((instanceId) => {
-    const instance = enabled.find((i) => i.id === instanceId)?.name ?? instanceId;
+    const instance = cache.instances.find((i) => i.id === instanceId)?.name ?? instanceId;
     const actions = (end: MenuPosition): ClickChoice[] => enabled.some((i) => i.id === instanceId)
       ? actionsAt(end).map((kind) => ({ kind, instanceId, label: ACTION_LABELS[kind], instance }))
       : [];
-    const adds: ClickChoice[] = views.flatMap((view, target) => view.target.instanceId === instanceId
-      ? [{ kind: 'add' as const, target, label: view.target.category || 'No category', instance }]
+    const adds: ClickChoice[] = views.flatMap((view) => view.target.instanceId === instanceId
+      ? [{ kind: 'add' as const, target: view.target, gone: view.gone, label: view.target.category || 'No category', instance }]
       : []);
     return [...actions('top'), ...adds, ...actions('bottom')];
   });

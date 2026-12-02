@@ -95,15 +95,20 @@ function buildTorrentForm(category: string, options?: AddTorrentOptions): FormDa
   return form;
 }
 
+function oneUrl(url: string): string {
+  if (/[\r\n]/.test(url)) throw new Error('A link with a line break cannot be added');
+  return url.replaceAll(',', '%2C');
+}
+
 export async function addTorrent(
   instanceId: string,
-  urls: string,
+  url: string,
   category: string,
   options?: AddTorrentOptions,
 ): Promise<unknown> {
   const client = await getClient();
   const form = buildTorrentForm(category, options);
-  form.append('urls', urls);
+  form.append('urls', oneUrl(url));
   return client.post(`api/instances/${instanceId}/torrents`, { body: form }).json();
 }
 

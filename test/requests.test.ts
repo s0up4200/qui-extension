@@ -4,9 +4,9 @@ import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
-import { createRequestHandlers, handleRequest, requestSender, type PageLink, type RequestDeps } from '../lib/requests';
+import { createRequestHandlers, handleRequest, requestSender, type RequestDeps, type RequestSender } from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
-import type { ClickChoice, TargetView } from '../lib/click-targets';
+import type { ClickChoice } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
 
 // The connection module keeps its settings in browser storage.
@@ -89,7 +89,6 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     pageAdded: async () => {},
     nameSelector: unused,
     savePick: unused,
-    clickTargets: async () => [],
     clickChoices: async () => [],
     openOtherPath: unused,
     setClickTargets: unused,
@@ -258,86 +257,98 @@ describe('a content script', () => {
 });
 
 describe('page clicks', () => {
-  const movies: TargetView = { target: { instanceId: '1', category: 'movies' }, label: 'seedbox / movies', gone: false };
-  const tv: TargetView = { target: { instanceId: '1', category: 'tv' }, label: 'seedbox / tv', gone: false };
   const page = { tabId: 4, frameId: 2, url: 'https://tracker.test/torrents', contentScript: true };
+  const link = { tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' };
+  const crossSeed: ClickChoice = { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' };
+  const otherPath: ClickChoice = { kind: 'other-path', instanceId: '1', label: 'Other path…', instance: 'seedbox' };
+  const add = (category: string, gone = false): ClickChoice =>
+    ({ kind: 'add', target: { instanceId: '1', category }, gone, label: category, instance: 'seedbox' });
 
-  const choices: ClickChoice[] = [
-    { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' },
-    { kind: 'add', target: 0, label: 'movies', instance: 'seedbox' },
-  ];
-
-  function clicks(targets: TargetView[]) {
-    const added: [PageLink, TargetView][] = [];
-    const opened: [PageLink, string][] = [];
+  function clicks(choices: ClickChoice[]) {
+    const done: unknown[][] = [];
     const asked: (string | undefined)[] = [];
     const { handlers, notices } = setup({
       pages: pages({
         nameSelector: async () => '',
-        clickTargets: async () => targets,
         clickChoices: async (pageUrl) => {
           asked.push(pageUrl);
           return choices;
         },
-        addFromPage: async (link, target) => {
-          added.push([link, target]);
-        },
-        openOtherPath: async (link, instanceId) => {
-          opened.push([link, instanceId]);
-        },
+        addFromPage: async (...args) => void done.push(['add', ...args]),
+        openCrossSeed: async (...args) => void done.push(['cross-seed', ...args]),
+        openOtherPath: async (...args) => void done.push(['other-path', ...args]),
       }),
     });
-    return { handlers, notices, added, opened, asked };
+    const choose = (choice: ClickChoice, linkUrl = link.linkUrl, sender: RequestSender = page) =>
+      handleRequest(handlers, { type: 'click-choice', linkUrl, choice }, sender);
+    return { handlers, notices, done, asked, choose };
   }
 
   test('a page check starts with the click choices of its site', async () => {
-    const { handlers, asked } = clicks([movies, tv]);
+    const choices = [crossSeed, add('movies')];
+    const { handlers, asked } = clicks(choices);
 
     expect(await handleRequest(handlers, { type: 'start-page-check' }, page))
       .toMatchObject({ success: true, data: { clickChoices: choices } });
     expect(asked).toEqual(['https://tracker.test/torrents']);
   });
 
-  test('"Other path…" from the chooser opens its window for the link of its tab', async () => {
-    const { handlers, opened } = clicks([movies]);
+  test('a click choice runs for the link of its tab, with the instance and category that the site has', async () => {
+    const { choose, done, asked } = clicks([crossSeed, add('movies'), add('tv'), otherPath]);
 
-    expect(await handleRequest(handlers, { type: 'open-other-path-from-page', linkUrl: 'https://tracker.test/dl/7', instanceId: '1' }, page))
-      .toEqual({ success: true, data: undefined });
-    expect(await handleRequest(handlers, { type: 'open-other-path-from-page', linkUrl: 'javascript:alert(1)', instanceId: '1' }, page))
-      .toMatchObject({ success: false });
-    expect(opened).toEqual([[{ tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' }, '1']]);
+    const tv = add('tv');
+    const smuggled = { ...tv, target: { ...(tv.kind === 'add' && tv.target), savePath: '/elsewhere' } } as ClickChoice;
+    for (const choice of [smuggled, crossSeed, otherPath]) {
+      expect(await choose({ ...choice, label: 'Anything the page says', instance: 'evil' })).toEqual({ success: true, data: undefined });
+    }
+
+    expect(done).toEqual([
+      ['add', link, { instanceId: '1', category: 'tv' }],
+      ['cross-seed', link, '1'],
+      ['other-path', link, '1'],
+    ]);
+    expect(asked).toEqual(Array(3).fill('https://tracker.test/torrents'));
   });
 
-  test('a click adds the link of its tab to the target that the page picked', async () => {
-    const { handlers, added } = clicks([movies, tv]);
+  test('a choice the site does not have runs nothing, and the notice asks for a new click', async () => {
+    const { choose, done, notices } = clicks([add('movies')]);
 
-    const response = await handleRequest(handlers, { type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 1 }, page);
+    for (const choice of [add('tv'), { ...add('movies'), target: { instanceId: '2', category: 'movies' } }, crossSeed, otherPath]) {
+      expect(await choose(choice)).toMatchObject({ success: false });
+    }
 
-    expect(response).toEqual({ success: true, data: undefined });
-    expect(added).toEqual([[{ tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' }, tv]]);
+    expect(done).toEqual([]);
+    expect(notices).toEqual(Array(4).fill(['Failed to Add Torrent', 'The click choices of this site changed. Click the link again.']));
   });
 
   test('a target that is gone adds nothing, and the notice names it', async () => {
-    const { handlers, added, notices } = clicks([{ ...movies, gone: true }]);
+    const { choose, done, notices } = clicks([add('movies', true)]);
 
-    const response = await handleRequest(handlers, { type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 0 }, page);
-
-    expect(response).toMatchObject({ success: false });
-    expect(added).toEqual([]);
+    expect(await choose(add('movies'))).toMatchObject({ success: false });
+    expect(done).toEqual([]);
     expect(notices).toEqual([['Failed to Add Torrent', 'seedbox / movies no longer exists. Pick a new target in options.']]);
   });
 
-  test('a target the site does not have, a link that is not a magnet or a web link, or no tab adds nothing', async () => {
-    const { handlers, added } = clicks([movies]);
+  test('a link that is not a magnet or a web link, or no tab, runs nothing', async () => {
+    const { choose, done } = clicks([add('movies'), crossSeed, otherPath]);
 
-    for (const [request, sender] of [
-      [{ type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 1 }, page],
-      [{ type: 'add-from-page', linkUrl: 'javascript:alert(1)', target: 0 }, page],
-      [{ type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 0 }, { ...page, tabId: undefined }],
-    ] as const) {
-      expect(await handleRequest(handlers, request, sender)).toMatchObject({ success: false });
+    for (const choice of [add('movies'), crossSeed, otherPath]) {
+      expect(await choose(choice, 'javascript:alert(1)')).toMatchObject({ success: false });
+      expect(await choose(choice, 'data:application/x-bittorrent;base64,AA')).toMatchObject({ success: false });
+      expect(await choose(choice, link.linkUrl, { ...page, tabId: undefined })).toMatchObject({ success: false });
     }
-    expect(added).toEqual([]);
+    expect(done).toEqual([]);
+  });
+
+  test('a badge opens the cross-seed picker only for a web link of its tab', async () => {
+    const { handlers, done } = clicks([]);
+    const open = (linkUrl: string, sender: RequestSender = page) =>
+      handleRequest(handlers, { type: 'open-cross-seed-from-page', linkUrl, instanceId: '1' }, sender);
+
+    expect(await open(link.linkUrl)).toEqual({ success: true, data: undefined });
+    expect(await open('data:application/x-bittorrent;base64,AA')).toMatchObject({ success: false });
+    expect(await open(link.linkUrl, { ...page, tabId: undefined })).toMatchObject({ success: false });
+    expect(done).toEqual([['cross-seed', link, '1']]);
   });
 });
 

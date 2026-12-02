@@ -19,7 +19,7 @@ import {
 import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } from '@/lib/messaging';
 import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
-import { clickChoices, targetViews, type ClickChoice, type TargetView } from '@/lib/click-targets';
+import { clickChoices, type ClickChoice } from '@/lib/click-targets';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
   lastPick,
@@ -144,14 +144,18 @@ async function addLink(url: string, link: PageLink | undefined, instanceId: stri
   try {
     const instanceName = await instanceNameOf(instanceId);
     const options: AddTorrentOptions = { ...(await addSettings()), savePath };
+    let name: string;
     if (url.startsWith('magnet:')) {
       await addTorrent(instanceId, url, category, options);
+      name = torrentName(url);
     } else {
       if (!link) throw new Error('No tab context for fetching torrent');
-      await addTorrentFile(instanceId, await fetchTorrentFromTab(link), category, options);
+      const file = await fetchTorrentFromTab(link);
+      await addTorrentFile(instanceId, file, category, options);
+      name = torrentName(file);
     }
     await answers.clear();
-    notify('Torrent Added', `Added to ${instanceName}${target ? ' / ' + target : ''}`);
+    notify('Torrent Added', `Added ${name || 'the torrent'} to ${instanceName}${target ? ' / ' + target : ''}`);
     if (link) await pageAdded(link);
   } catch (err) {
     notify('Failed to Add Torrent', errorMessage(err));
@@ -264,23 +268,16 @@ function syncAutomaticSites(trigger: string): void {
   }).catch((err) => console.error(`Could not update the automatic sites after ${trigger}:`, err));
 }
 
-async function siteTargets(site: string | null): Promise<TargetView[]> {
-  if (!site) return [];
-  const settings = await siteSettings(site);
-  if (!settings.automatic) return [];
-  const [cache, enabled] = await Promise.all([cachedData.getValue(), enabledInstances.getValue()]);
-  return targetViews(settings.clickTargets, cache, enabledInstanceList(cache.instances, enabled));
-}
-
 async function siteChoices(site: string | null): Promise<ClickChoice[]> {
-  const [views, cache, enabled, crossSeed, otherPath] = await Promise.all([
-    siteTargets(site),
+  if (!site) return [];
+  const [settings, cache, enabled, crossSeed, otherPath] = await Promise.all([
+    siteSettings(site),
     cachedData.getValue(),
     enabledInstances.getValue(),
     crossSeedMenuPosition.getValue(),
     otherPathMenuPosition.getValue(),
   ]);
-  return clickChoices(views, { 'cross-seed': crossSeed, 'other-path': otherPath }, enabledInstanceList(cache.instances, enabled));
+  return clickChoices(settings, cache, enabledInstanceList(cache.instances, enabled), { 'cross-seed': crossSeed, 'other-path': otherPath });
 }
 
 async function pushClickTargets(site: string): Promise<void> {
@@ -338,7 +335,7 @@ const pages: PageDeps = {
   removeSite(site) {
     return oneSiteChangeAtATime(async () => {
       try {
-        await updateSite(site, { nameSelector: '' });
+        await updateSite(site, { nameSelector: '', clickTargets: [] });
         await turnOffSite(site);
       } finally {
         await registerAutomaticSites();
@@ -346,9 +343,6 @@ const pages: PageDeps = {
     });
   },
   pageAdded,
-  clickTargets(pageUrl) {
-    return siteTargets(siteOf(pageUrl));
-  },
   clickChoices(pageUrl) {
     return siteChoices(siteOf(pageUrl));
   },
@@ -361,8 +355,8 @@ const pages: PageDeps = {
       await pushClickTargets(site);
     });
   },
-  addFromPage(link, view) {
-    return addLink(link.linkUrl, link, view.target.instanceId, view.target.category);
+  addFromPage(link, target) {
+    return addLink(link.linkUrl, link, target.instanceId, target.category);
   },
   async nameSelector(pageUrl) {
     const site = siteOf(pageUrl);

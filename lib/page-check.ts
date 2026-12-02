@@ -140,6 +140,7 @@ const NOT_ANSWERED = Symbol('not answered');
 
 interface Panel {
   root: ShadowRoot;
+  intact(): boolean;
   close(): void;
 }
 
@@ -625,6 +626,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     host.setAttribute(BADGE_ATTRIBUTE, '');
     const box = link.getBoundingClientRect();
     host.style.cssText = `${PANEL_HOST_STYLE} left: ${box.left + view.scrollX}px !important; top: ${box.bottom + view.scrollY + 4}px !important;`;
+    const hostStyle = host.getAttribute('style');
+    const parent = document.body ?? document.documentElement;
     const root = host.attachShadow({ mode: 'closed' });
     badgeRoots.set(host, root);
     const style = document.createElement('style');
@@ -632,6 +635,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     root.append(style);
     const shown: Panel = {
       root,
+      intact: () => host.parentNode === parent && host.getAttribute('style') === hostStyle
+        && host.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       close() {
         if (panel !== shown) return;
         panel = null;
@@ -640,7 +645,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       },
     };
     panel = shown;
-    (document.body ?? document.documentElement).append(host);
+    parent.append(host);
     return shown;
   }
 
@@ -654,11 +659,18 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return shown;
   }
 
+  function typing(event: KeyboardEvent): boolean {
+    const target = event.composedPath()[0];
+    return target instanceof view.HTMLElement
+      && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+  }
+
   function choose(link: Element, offered: ClickChoice[]): Promise<ClickChoice | null> {
     return new Promise((resolve) => {
       let picked: ClickChoice | null = null;
       const onKey = (event: KeyboardEvent) => {
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || typing(event)) return;
+        if (!shown.intact()) return pick(null);
         const index = Number(event.key) - 1;
         if (event.key !== 'Escape' && !(Number.isInteger(index) && index >= 0 && index < offered.length)) return;
         event.preventDefault();
@@ -705,7 +717,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
           if (!event.isTrusted) return;
           event.preventDefault();
           event.stopPropagation();
-          pick(choice);
+          pick(shown.intact() ? choice : null);
         });
         box.append(button);
       });
@@ -746,18 +758,13 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     if (adds.length === 0) return;
     const choice = adds.length === 1 ? adds[0]! : await choose(link, offered);
     if (!choice || stopped) return;
-    switch (choice.kind) {
-      case 'add':
-        return void await deps.send({ type: 'add-from-page', linkUrl, target: choice.target });
-      case 'cross-seed':
-        return void await deps.send({ type: 'open-cross-seed-from-page', linkUrl, instanceId: choice.instanceId });
-      case 'other-path':
-        return void await deps.send({ type: 'open-other-path-from-page', linkUrl, instanceId: choice.instanceId });
-      default: {
-        const unhandled: never = choice;
-        return unhandled;
-      }
-    }
+    await deps.send({ type: 'click-choice', linkUrl, choice });
+  }
+
+  function plainInSight(element: Element): boolean {
+    const box = element.getBoundingClientRect();
+    return element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      && box.width * box.height <= (view.innerWidth * view.innerHeight) / 4;
   }
 
   function clickedDownload(event: MouseEvent): { row: TorrentRow; link: HTMLAnchorElement } | null {
@@ -767,7 +774,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     if (path.some((node) => isOurs(node as Node))) return null;
     const link = path.find((node): node is HTMLAnchorElement => node instanceof view.HTMLAnchorElement && node.hasAttribute('href'));
     const row = link && rowOf(link);
-    return link && row && row.links.includes(link) && row.urls.has(link.href) ? { row, link } : null;
+    if (!link || !row || !row.links.includes(link) || !row.urls.has(link.href)) return null;
+    const clicked = path[0];
+    if (!plainInSight(link) || (clicked instanceof view.Element && !plainInSight(clicked))) return null;
+    return { row, link };
   }
 
   function onClick(event: MouseEvent): void {

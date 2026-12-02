@@ -41,7 +41,8 @@ interface Answers {
 }
 
 const adds = (...labels: string[]): ClickChoice[] =>
-  labels.map((label, target) => ({ kind: 'add', target, label, instance: 'seedbox' }));
+  labels.map((label) => ({ kind: 'add', target: { instanceId: '1', category: label }, gone: false, label, instance: 'seedbox' }));
+const chose = (linkUrl: string, choice: ClickChoice) => ({ type: 'click-choice', linkUrl, choice });
 const action = (kind: 'cross-seed' | 'other-path'): ClickChoice => ({
   kind, instanceId: '1', label: kind === 'cross-seed' ? 'Cross-seed in qui' : 'Other path…', instance: 'seedbox',
 });
@@ -196,10 +197,10 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     } : null;
   }
 
-  function press(key: string) {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  function press(key: string, target: EventTarget = document) {
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true });
     Object.defineProperty(event, 'isTrusted', { value: true });
-    document.dispatchEvent(event as unknown as Event);
+    target.dispatchEvent(event as unknown as Event);
   }
 
   return { window, document, check, requests, sent, settled, badges, button, click, clickLink, panel, press, ticks, waitsBeforeFileList };
@@ -602,8 +603,8 @@ describe('clicks on a site with click targets', () => {
     await page.settled();
 
     expect(page.sent).toEqual([
-      { type: 'add-from-page', linkUrl: URL_103, target: 0 },
-      { type: 'add-from-page', linkUrl: MAGNET_103, target: 0 },
+      chose(URL_103, adds('movies')[0]!),
+      chose(MAGNET_103, adds('movies')[0]!),
     ]);
     expectOnlyAllowedRequests(page.requests);
   });
@@ -640,20 +641,61 @@ describe('clicks on a site with click targets', () => {
     page.check.setClickChoices([]);
     expect(page.clickLink(URL_103)).toBe(false);
 
-    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
+    expect(page.sent).toEqual([chose(URL_103, adds('tv')[0]!)]);
   });
 
   test('a click on a row with a badge does what the badge does, and adds nothing', async () => {
-    const page = await checkedPage();
+    const pack: ReleaseCheck = {
+      badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 8, total: 10, belowThreshold: false },
+      refused: false,
+    };
+    const page = await checkedPage({ names: { [MOVIE]: release(MOVIE, true), [UNSEEN]: pack } });
 
     expect(page.clickLink('https://list.test/torrents/download/101')).toBe(true);
     expect(page.clickLink('https://list.test/torrents/download/102')).toBe(true);
+    expect(page.clickLink(URL_103)).toBe(true);
     await page.settled();
 
+    expect(page.badges().map((b) => b.label)).toEqual(['You have this torrent', 'qui has this release', '8/10 episodes in qui']);
     expect(page.sent).toEqual([
       { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH, name: SHOW },
       { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+      { type: 'open-cross-seed-from-page', linkUrl: URL_103, instanceId: '2' },
     ]);
+  });
+
+  test('a link the user cannot see, or one that covers most of the screen, goes to the browser', async () => {
+    const page = await checkedPage();
+    const link = page.document.querySelector(`a[href="${URL_103}"]`) as HTMLAnchorElement;
+    const row = link.closest('tr') as HTMLElement;
+    const clickInside = (child: HTMLElement) => {
+      link.append(child);
+      const event = new page.window.MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(event, 'isTrusted', { value: true });
+      child.dispatchEvent(event as unknown as Event);
+      child.remove();
+      return event.defaultPrevented;
+    };
+    const screen = () => ({ width: 1024, height: 768, top: 0, left: 0, right: 1024, bottom: 768, x: 0, y: 0, toJSON() {} }) as DOMRect;
+
+    link.style.opacity = '0';
+    expect(page.clickLink(URL_103)).toBe(false);
+    link.style.opacity = '';
+    row.style.visibility = 'hidden';
+    expect(page.clickLink(URL_103)).toBe(false);
+    row.style.visibility = '';
+    link.getBoundingClientRect = screen;
+    expect(page.clickLink(URL_103)).toBe(false);
+    delete (link as Partial<HTMLAnchorElement>).getBoundingClientRect;
+    const cover = page.document.createElement('span');
+    cover.getBoundingClientRect = screen;
+    expect(clickInside(cover)).toBe(false);
+    await page.settled();
+    expect(page.sent).toEqual([]);
+
+    expect(clickInside(page.document.createElement('img'))).toBe(true);
+    await page.settled();
+    expect(page.sent).toEqual([chose(URL_103, adds('movies')[0]!)]);
   });
 
   test('with two targets, a chooser at the link picks one by click or by number key, and Escape or a click elsewhere adds nothing', async () => {
@@ -678,10 +720,47 @@ describe('clicks on a site with click targets', () => {
     await page.settled();
 
     expect(page.panel()).toBeNull();
-    expect(page.sent).toEqual([
-      { type: 'add-from-page', linkUrl: URL_103, target: 1 },
-      { type: 'add-from-page', linkUrl: URL_103, target: 0 },
-    ]);
+    expect(page.sent).toEqual([chose(URL_103, adds('tv')[0]!), chose(URL_103, adds('movies')[0]!)]);
+  });
+
+  test('the chooser ignores number keys typed into a field, and closes when the page removes, moves, or restyles it', async () => {
+    const page = await checkedPage({ clickChoices: adds('movies', 'tv') });
+    const host = () => page.document.querySelector('qui-panel') as HTMLElement;
+    const search = page.document.createElement('input');
+    page.document.body.append(search);
+
+    page.clickLink(URL_103);
+    await page.settled();
+    page.press('2', search);
+    await page.settled();
+    expect(page.panel()?.choices).toEqual(['movies', 'tv']);
+
+    host().remove();
+    page.press('2');
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    host().style.setProperty('opacity', '0.01', 'important');
+    page.press('1');
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    host().style.setProperty('top', '0', 'important');
+    page.panel()!.choose(1);
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    search.append(host());
+    page.press('1');
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    page.document.body.style.opacity = '0';
+    page.press('1');
+    await page.settled();
+
+    expect(page.panel()).toBeNull();
+    expect(page.sent).toEqual([]);
   });
 
   test('the chooser lists "Cross-seed in qui" and "Other path…" where the menu has them, and runs them', async () => {
@@ -698,10 +777,7 @@ describe('clicks on a site with click targets', () => {
     page.press('3');
     await page.settled();
 
-    expect(page.sent).toEqual([
-      { type: 'open-cross-seed-from-page', linkUrl: URL_103, instanceId: '1' },
-      { type: 'open-other-path-from-page', linkUrl: MAGNET_103, instanceId: '1' },
-    ]);
+    expect(page.sent).toEqual([chose(URL_103, action('cross-seed')), chose(MAGNET_103, action('other-path'))]);
   });
 
   test('with one target, the click adds at once, also when the menu has actions', async () => {
@@ -711,7 +787,7 @@ describe('clicks on a site with click targets', () => {
     await page.settled();
 
     expect(page.panel()).toBeNull();
-    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
+    expect(page.sent).toEqual([chose(URL_103, adds('movies')[0]!)]);
   });
 
   test('a second click while the first runs adds once', async () => {
@@ -721,7 +797,7 @@ describe('clicks on a site with click targets', () => {
     expect(page.clickLink(URL_103)).toBe(true);
     await page.settled();
 
-    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
+    expect(page.sent).toEqual([chose(URL_103, adds('movies')[0]!)]);
   });
 
   test('a click before the row\'s check answers waits for it, then does what its badge does', async () => {
