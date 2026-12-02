@@ -206,6 +206,24 @@ export async function getTorrentsByHash(instanceId: string, hashes: string[]): P
 }
 
 /**
+ * The comment of each torrent with these hashes, in one request. `prefer: cached` makes qui answer from its own
+ * copy of the torrent list, with no call to qBittorrent.
+ * qBittorrent 5.0 or later reports comments; an older one gives every torrent an empty comment.
+ */
+export async function getTorrentComments(instanceId: string, hashes: string[]): Promise<Record<string, string>> {
+  if (hashes.length === 0) return {};
+  const client = await getClient();
+  const raw = await client
+    .get(`api/instances/${instanceId}/torrents`, {
+      searchParams: { filters: JSON.stringify({ hashes }), limit: hashes.length, prefer: 'cached' },
+    })
+    .json<{ torrents: { hash: string; comment?: string }[] | null }>();
+  const comments: Record<string, string> = {};
+  for (const { hash, comment } of raw.torrents ?? []) comments[hash.toLowerCase()] = comment ?? '';
+  return comments;
+}
+
+/**
  * Rank torrents on the instance by file-size overlap with the given .torrent.
  * targetHash, when set, is always included in the proposals, even at zero overlap.
  */

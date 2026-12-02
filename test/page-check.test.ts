@@ -21,12 +21,17 @@ const release = (torrentName: string, ready: boolean): ReleaseCheck => ({
   badge: { kind: 'has-release', instanceId: '1', instanceName: 'seedbox', hash: 'f00d', torrentName, ready, byNameOnly: false },
   refused: false,
 });
+/** The source check that a green badge of `source` sends. */
+const sourceCheck = (source: string) => ({ type: 'check-sources', instanceId: '1', rows: [{ hash: 'f00d', source }] });
 const nothing: ReleaseCheck = { badge: { kind: 'none' }, refused: false };
 
 interface Answers {
   hashes?: Record<string, PageBadge>;
   names?: Record<string, ReleaseCheck>;
   fileLists?: Record<string, string>;
+  /** The hashes whose comment names the source of their row. */
+  own?: string[];
+  failSources?: boolean;
   failBackground?: string;
 }
 
@@ -63,6 +68,9 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
       }
       case 'check-release':
         return answers.names?.[request.name as string] ?? nothing;
+      case 'check-sources':
+        if (answers.failSources) throw new Error('Could not reach qui.');
+        return (request.rows as { hash: string }[]).map((r) => r.hash).filter((hash) => answers.own?.includes(hash));
       default:
         return undefined;
     }
@@ -116,10 +124,11 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     return [...document.querySelectorAll('[data-qui-badge]')].map((host) => {
       const row = host.closest('tr')!;
       const button = host.shadowRoot!.querySelector('button')!;
+      const label = button.getAttribute('aria-label')!;
       return {
         row: row.getAttribute('data-torrent-id') ?? row.id,
-        label: button.querySelector('.label')!.textContent,
-        title: button.title,
+        label,
+        title: button.title.replace(`${label}. `, ''),
         tone: button.className,
         after: host.previousElementSibling?.textContent?.trim(),
       };
@@ -173,6 +182,7 @@ describe('a numbered list with magnets', () => {
       { type: 'check-hashes', hashes: [SHOW_HASH, '2'.repeat(40), '3'.repeat(40)] },
       { type: 'check-release', name: MOVIE, size: 70000000000 },
       { type: 'check-release', name: UNSEEN, size: 5000000000 },
+      sourceCheck('list.test:102'),
     ]);
   });
 
@@ -208,6 +218,7 @@ describe('a numbered list with magnets', () => {
     expect(page.sent).toEqual([
       { type: 'check-hashes', hashes: ['4'.repeat(40)] },
       { type: 'check-release', name: 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP', size: 5000000000 },
+      sourceCheck('list.test:102'),
     ]);
     expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
   });
@@ -224,8 +235,9 @@ describe('a numbered list with magnets', () => {
     await page.settled();
 
     expect(page.sent).toEqual([
-      { type: 'check-hashes', hashes: ['3'.repeat(40)] },
-      { type: 'check-release', name: UNSEEN, size: 5000000000 },
+      { type: 'check-hashes', hashes: ['3'.repeat(40)], fresh: true },
+      { type: 'check-release', name: UNSEEN, size: 5000000000, fresh: true },
+      sourceCheck('list.test:103'),
     ]);
     expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'qui has this release', tone: 'pending' });
   });
@@ -304,12 +316,63 @@ describe('a numbered list without magnets', () => {
       { type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) },
       { type: 'check-release', name: BIG, size: 30 * GiB },
       { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: 8 * GiB },
+      sourceCheck('list.test:201'),
     ]);
     expect(page.badges()).toEqual([
       { row: '201', label: 'qui has this release', title: `seedbox: ${OTHER} (still downloading)`, tone: 'pending', after: OTHER },
       { row: '202', label: '8/10 episodes in qui', title: 'nas holds 8 episodes of this season pack', tone: 'ready', after: BIG },
     ]);
     expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('the badge shows a few characters, and its hover text says the rest', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: release(OTHER, true), [BIG]: pack },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const buttons = [...page.document.querySelectorAll('[data-qui-badge]')].map((host) => host.shadowRoot!.querySelector('button')!);
+    expect(buttons.map((b) => [b.textContent, b.title])).toEqual([
+      ['qui ✓', `qui has this release. seedbox: ${OTHER}`],
+      ['qui 8/10', '8/10 episodes in qui. nas holds 8 episodes of this season pack'],
+    ]);
+  });
+
+  test('a release whose comment in qui names this row is this exact torrent: blue, and a click opens it in qui', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: release(OTHER, true), [BIG]: release(BIG, false) },
+      own: ['f00d'],
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-sources')).toEqual([{
+      type: 'check-sources',
+      instanceId: '1',
+      rows: [{ hash: 'f00d', source: 'list.test:201' }, { hash: 'f00d', source: 'list.test:202' }],
+    }]);
+    expect(page.badges().map((b) => [b.row, b.label, b.tone])).toEqual([
+      ['201', 'You have this torrent', 'have'],
+      ['202', 'You have this torrent', 'have'],
+    ]);
+    page.sent.length = 0;
+    page.click('201');
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a failed source check keeps the release badge', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: release(OTHER, true) },
+      own: ['f00d'],
+      failSources: true,
+    });
+    const summary = await page.check.ready;
+    await page.settled();
+
+    expect(summary).toMatchObject({ badges: 1 });
+    expect(page.badges().map((b) => [b.row, b.tone])).toEqual([['201', 'ready']]);
   });
 
   test('a grey badge turns green once the download finishes', async () => {
@@ -323,7 +386,10 @@ describe('a numbered list without magnets', () => {
     page.ticks[0]!();
     await page.settled();
 
-    expect(page.sent).toEqual([{ type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) }]);
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB), fresh: true },
+      sourceCheck('list.test:201'),
+    ]);
     expect(page.badges()).toMatchObject([{ row: '201', tone: 'ready' }]);
     page.ticks[0]!();
     expect(page.ticks).toEqual([]);
@@ -405,7 +471,10 @@ describe('the page of one torrent', () => {
     await page.settled();
 
     expect(summary).toMatchObject({ rows: 1, badges: 1 });
-    expect(page.sent).toEqual([{ type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) }]);
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) },
+      sourceCheck('list.test:301'),
+    ]);
     const host = page.document.querySelector('#download [data-qui-badge]');
     expect(host?.previousElementSibling?.textContent).toBe('Download');
   });
@@ -425,6 +494,7 @@ describe('a list whose rows show a format line under the page title', () => {
     expect(page.sent).toEqual([
       { type: 'check-release', name: DV, size: Math.round(25.05 * GiB) },
       { type: 'check-release', name: REPACK, size: Math.round(9.5 * GiB) },
+      sourceCheck('format.test:501'),
     ]);
     expect(page.badges()).toMatchObject([{ row: 'resulttorrent501', label: 'qui has this release' }]);
     expectOnlyAllowedRequests(page.requests);
@@ -462,7 +532,10 @@ describe('an album page with file lists', () => {
       'https://album.test/torrents.php?action=filelist&id=1002',
       'https://album.test/torrents.php?action=filelist&id=1003',
     ]);
-    expect(page.sent).toEqual([{ type: 'check-release', name: FOLDER, size: Math.round(412.73 * MiB) }]);
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: FOLDER, size: Math.round(412.73 * MiB) },
+      sourceCheck('album.test:1001'),
+    ]);
     expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
     expectOnlyAllowedRequests(page.requests);
   });
@@ -495,6 +568,7 @@ describe('an album page with file lists', () => {
     expect(page.sent).toEqual([
       { type: 'check-release', name: STATED, size: 9876543210 },
       { type: 'check-release', name: 'Some.Film.1979.720p.BluRay.x264-OTHER', size: Math.round(4.5 * GiB) },
+      sourceCheck('album.test:601'),
     ]);
     expect(page.badges()).toMatchObject([{ row: 'row601', label: 'qui has this release', after: 'x264 / MKV / Blu-ray / 1080p / GRP' }]);
     expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);

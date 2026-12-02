@@ -66,3 +66,36 @@ export function releaseNameScore(text: string): number {
   if (name.length < 5 || name.length > 300) return 0;
   return RELEASE_MARKS.reduce((score, [mark, points]) => score + (mark.test(name) ? points : 0), 0);
 }
+
+const COMMENT_URL = /https?:\/\/[^\s<>"'\]]+/gi;
+const SOURCES_PER_COMMENT = 20;
+
+function siteHost(host: string): string {
+  return host.toLowerCase().replace(/^www\./, '');
+}
+
+/** A torrent's place on a tracker, as "host:number": the site, and the tracker's own number for the torrent. */
+export function torrentSource(url: URL, torrentId: string): string {
+  return `${siteHost(url.hostname)}:${Number(torrentId)}`;
+}
+
+/**
+ * The places that the links in a torrent's comment can name: each whole number of each link,
+ * with the link's site. A tracker that writes the torrent's page into the comment names its own torrent there.
+ */
+export function commentSources(comment: string): string[] {
+  const sources = new Set<string>();
+  for (const [text] of comment.matchAll(COMMENT_URL)) {
+    let url: URL;
+    try {
+      url = new URL(text);
+    } catch {
+      continue;
+    }
+    const parts = [...url.pathname.split(/[/.\-_]/), ...url.searchParams.values()];
+    for (const part of parts) {
+      if (/^\d{1,15}$/.test(part)) sources.add(torrentSource(url, part));
+    }
+  }
+  return [...sources].slice(0, SOURCES_PER_COMMENT);
+}

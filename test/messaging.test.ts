@@ -15,11 +15,13 @@ test('a page request reaches its handler in the background and keeps the error k
   const unused = () => {
     throw new Error('not used in this test');
   };
+  const unusedCache = { read: unused, write: unused, clear: unused };
   listenForRequests(createRequestHandlers({
     qui: {
       getInstances: unused,
       checkDuplicates: unused,
       checkRelease: unused,
+      getTorrentComments: unused,
       searchTorrents: unused,
       getTorrentsByHash: unused,
       supportsPathAutocomplete: async (instanceId) => instanceId === '1',
@@ -47,6 +49,7 @@ test('a page request reaches its handler in the background and keeps the error k
       removeSite: unused,
       pageAdded: unused,
     },
+    answers: { matches: unusedCache, sources: unusedCache },
   } satisfies RequestDeps));
 
   expect(await sendToBackground({ type: 'supports-path-autocomplete', instanceId: '1' })).toBe(true);

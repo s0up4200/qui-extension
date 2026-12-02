@@ -5,6 +5,7 @@ import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
 import { createRequestHandlers, handleRequest, type RequestDeps } from '../lib/requests';
+import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
 
 // The connection module keeps its settings in browser storage.
 const originalBrowser = Reflect.get(globalThis, 'browser');
@@ -36,6 +37,7 @@ function qui(over: Partial<RequestDeps['qui']> = {}): RequestDeps['qui'] {
     getInstances: unused,
     checkDuplicates: unused,
     checkRelease: unused,
+    getTorrentComments: unused,
     searchTorrents: unused,
     getTorrentsByHash: unused,
     supportsPathAutocomplete: unused,
@@ -87,6 +89,17 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
   };
 }
 
+function memoryAnswers(): RequestDeps['answers'] {
+  const store = () => {
+    let entries: CacheEntries | null = null;
+    return { get: async () => entries, set: async (next: CacheEntries) => { entries = next; } };
+  };
+  return {
+    matches: createAnswerCache(store(), { lifetimeMs: 60_000, max: 50 }),
+    sources: createAnswerCache(store(), { lifetimeMs: Infinity, max: 50 }),
+  };
+}
+
 /** Fake qui and pending slots. Each test overrides the calls that it needs. */
 function setup(over: Partial<RequestDeps> = {}) {
   const notices: [string, string][] = [];
@@ -98,9 +111,10 @@ function setup(over: Partial<RequestDeps> = {}) {
     saveConnection: unused,
     notify: (title, message) => notices.push([title, message]),
     pages: pages(),
+    answers: memoryAnswers(),
     ...over,
   };
-  return { handlers: createRequestHandlers(deps), notices };
+  return { handlers: createRequestHandlers(deps), notices, answers: deps.answers };
 }
 
 describe('handleRequest', () => {
@@ -490,5 +504,143 @@ describe('page checks', () => {
     await handleRequest(handlers, { type: 'apply-cross-seed', pendingId: picker!.id, targetHashes: ['aa'], tags: [] });
 
     expect(told).toEqual([page]);
+  });
+});
+
+describe('remembered answers', () => {
+  const name = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+  const found = {
+    canCrossSeed: true,
+    matches: [{ instanceId: 1, instanceName: 'seedbox', torrentHash: 'abc', torrentName: name, matchType: 'size', progress: 1 }],
+    recommendation: 'download',
+  };
+
+  function counting(over: Partial<RequestDeps['qui']> = {}) {
+    const calls: string[] = [];
+    const fake = qui({
+      checkRelease: async ({ name: asked }) => {
+        calls.push(`release ${asked}`);
+        return { status: 200, body: found };
+      },
+      checkDuplicates: async (instanceId, hashes) => {
+        calls.push(`hashes ${instanceId} ${hashes.join(',')}`);
+        return [];
+      },
+      getTorrentComments: async (instanceId, hashes) => {
+        calls.push(`comments ${instanceId} ${hashes.join(',')}`);
+        return { abc: 'https://redacted.sh/torrents.php?torrentid=6397286', def: 'no link here' };
+      },
+      ...over,
+    });
+    return { calls, fake };
+  }
+
+  test('a name check asks qui once, and a recheck asks again', async () => {
+    const { calls, fake } = counting();
+    const { handlers } = setup({ qui: fake });
+
+    const first = await handleRequest(handlers, { type: 'check-release', name, size: 5 });
+    const second = await handleRequest(handlers, { type: 'check-release', name, size: 5 });
+    await handleRequest(handlers, { type: 'check-release', name, size: 6 });
+    await handleRequest(handlers, { type: 'check-release', name, size: 5, fresh: true });
+
+    expect(second).toEqual(first);
+    expect(calls).toEqual([`release ${name}`, `release ${name}`, `release ${name}`]);
+  });
+
+  test('a refused name check is not kept', async () => {
+    const calls: string[] = [];
+    const { handlers } = setup({
+      qui: qui({ checkRelease: async () => { calls.push('release'); return { status: 403, body: null }; } }),
+    });
+
+    await handleRequest(handlers, { type: 'check-release', name });
+    await handleRequest(handlers, { type: 'check-release', name });
+
+    expect(calls).toEqual(['release', 'release']);
+  });
+
+  test('a hash check asks only for the hashes that it has no answer for', async () => {
+    const { calls, fake } = counting();
+    const { handlers } = setup({ qui: fake });
+
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa', 'bb'] });
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa', 'bb'], fresh: true });
+
+    expect(calls).toEqual(['hashes 1 aa', 'hashes 3 aa', 'hashes 1 bb', 'hashes 3 bb', 'hashes 1 aa,bb', 'hashes 3 aa,bb']);
+  });
+
+  test('a hash check that one instance failed is not kept', async () => {
+    const calls: string[] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId) => {
+          calls.push(instanceId);
+          if (instanceId === '1') throw new Error('instance is not connected');
+          return [];
+        },
+      }),
+    });
+
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+
+    expect(calls).toEqual(['1', '3', '1', '3']);
+  });
+
+  test('an add, a cross-seed, and a new connection forget the badges', async () => {
+    const { calls, fake } = counting();
+    const { handlers, answers } = setup({
+      qui: fake,
+      oneTimePath: { prepare: unused, read: unused, apply: async () => ({ summary: 'Added' }) },
+      saveConnection: async () => ({ ok: true }) as never,
+    });
+    const ask = () => handleRequest(handlers, { type: 'check-release', name });
+
+    await ask();
+    await handleRequest(handlers, { type: 'apply-one-time-path', pendingId: 'p', category: '', savePath: '/data' });
+    await ask();
+    await answers.matches.write([['x', 1]]);
+    await handleRequest(handlers, { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' });
+    await ask();
+
+    expect(calls).toHaveLength(3);
+    expect((await answers.matches.read(['x'])).size).toBe(0);
+  });
+
+  test('the source check reads each comment once, and names the torrents whose comment names their row', async () => {
+    const { calls, fake } = counting();
+    const { handlers, answers } = setup({ qui: fake });
+    const rows = [
+      { hash: 'ABC', source: 'redacted.sh:6397286' },
+      { hash: 'def', source: 'redacted.sh:6397286' },
+      { hash: 'abc', source: 'redacted.sh:1' },
+    ];
+
+    const first = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+    const second = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+
+    expect(first).toEqual({ success: true, data: ['ABC'] });
+    expect(second).toEqual(first);
+    expect(calls).toEqual(['comments 1 abc,def']);
+    expect([...await answers.sources.read(['1:abc', '1:def'])]).toEqual([['1:abc', ['redacted.sh:6397286']], ['1:def', []]]);
+  });
+
+  test('a torrent missing from the reply is asked for again next time', async () => {
+    const { calls, fake } = counting({
+      getTorrentComments: async (instanceId, hashes) => {
+        calls.push(`comments ${instanceId} ${hashes.join(',')}`);
+        return {};
+      },
+    });
+    const { handlers } = setup({ qui: fake });
+    const rows = [{ hash: 'gone', source: 'redacted.sh:1' }];
+
+    await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+    const second = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+
+    expect(second).toEqual({ success: true, data: [] });
+    expect(calls).toEqual(['comments 1 gone', 'comments 1 gone']);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore } from '../lib/torrent-links';
+import { commentSources, parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource } from '../lib/torrent-links';
 
 describe('parseMagnet', () => {
   test('reads a hex v1 hash, the name, and the exact size', () => {
@@ -48,5 +48,33 @@ describe('releaseNameScore', () => {
 
   test('a music folder scores as a release', () => {
     expect(releaseNameScore('Nils Frahm - Room for the Elephant (2026) [WEB FLAC]')).toBeGreaterThanOrEqual(RELEASE_NAME_MIN_SCORE);
+  });
+});
+
+describe('commentSources', () => {
+  test('names the site and each whole number of each link in a comment', () => {
+    expect(commentSources('https://redacted.sh/torrents.php?torrentid=6397286')).toEqual(['redacted.sh:6397286']);
+    expect(commentSources('https://www.movies.test/torrents.php?id=7&torrentid=12')).toEqual(['movies.test:7', 'movies.test:12']);
+    expect(commentSources('Uploaded at https://format.test/torrents/some-film-2025-1080p-grp.501 by someone'))
+      .toEqual(['format.test:2025', 'format.test:501']);
+    expect(commentSources('https://list.test/torrents/521840')).toEqual(['list.test:521840']);
+  });
+
+  test('a comment without a link names nothing', () => {
+    expect(commentSources('')).toEqual([]);
+    expect(commentSources('Ripped by GRP, torrent 6397286')).toEqual([]);
+    expect(commentSources('https://not a link/1')).toEqual([]);
+  });
+
+  test('keeps at most 20 sources of a long comment', () => {
+    const comment = Array.from({ length: 30 }, (_, i) => `https://site.test/t/${i + 1}`).join(' ');
+    expect(commentSources(comment)).toHaveLength(20);
+  });
+});
+
+describe('torrentSource', () => {
+  test('matches the way a comment names the same torrent', () => {
+    expect(torrentSource(new URL('https://WWW.Redacted.sh/torrents.php?action=download&id=6397286'), '06397286'))
+      .toBe(commentSources('https://redacted.sh/torrents.php?torrentid=6397286')[0]!);
   });
 });

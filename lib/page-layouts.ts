@@ -1,4 +1,4 @@
-import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, type Magnet } from './torrent-links';
+import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torrentSource, type Magnet } from './torrent-links';
 
 export interface FoundLink {
   row: Element;
@@ -6,6 +6,8 @@ export interface FoundLink {
   magnet?: Magnet;
   fileUrl?: string;
   fileListId?: string;
+  /** The site and the tracker's number of the torrent, from its download link (see `torrentSource`). */
+  source?: string;
   // The link opens the torrent's details page; it marks a row with no download link.
   details?: true;
 }
@@ -26,6 +28,7 @@ interface Shape {
   download(url: URL, page: URL): boolean;
   details(url: URL): boolean;
   fileListId?(download: URL): string | undefined;
+  torrentId?(download: URL): string | undefined;
   anchor?(link: Element): Element;
   buildName?(details: URL, shown: string, heading: string): string | null;
   // A row that links only to the details page still names one torrent.
@@ -55,6 +58,7 @@ const TORRENT_FILE: Shape = {
 
 const NUMBERED: Shape = {
   download: (url) => /\/torrents\/download\/\d+\/?$/.test(url.pathname),
+  torrentId: (url) => /\/(\d+)\/?$/.exec(url.pathname)?.[1],
   details: (url) => /\/torrents\/\d+\/?$/.test(url.pathname),
   detailsMakeRows: true,
 };
@@ -66,11 +70,13 @@ const ALBUM: Shape = {
     && !!url.searchParams.get('id'),
   details: isAlbumPage,
   fileListId: (download) => download.searchParams.get('id') ?? undefined,
+  torrentId: (download) => download.searchParams.get('id') ?? undefined,
   anchor: (link) => link.closest('span') ?? link,
 };
 
 const FORMAT_LINE: Shape = {
   download: (url) => /^\/download\/[a-z0-9-]+\.\d+\/?$/.test(url.pathname),
+  torrentId: (url) => /\.(\d+)\/?$/.exec(url.pathname)?.[1],
   details: (url) => /^\/torrents\/[a-z0-9-]+\.\d+\/?$/.test(url.pathname),
   buildName(details, shown, heading) {
     const parts = shown.split(' / ').map((part) => part.trim());
@@ -92,6 +98,11 @@ function hrefOf(element: Element, page: URL): URL | null {
   } catch {
     return null;
   }
+}
+
+function sourceOf(shape: Shape, download: URL): string | undefined {
+  const id = shape.torrentId?.(download);
+  return id && /^\d{1,15}$/.test(id) ? torrentSource(download, id) : undefined;
 }
 
 function statedName(row: Element): string {
@@ -213,6 +224,7 @@ export function readLayout(document: Document): PageLayout {
         anchor: shape.anchor?.(link) ?? link,
         fileUrl: link.href,
         fileListId: statedName(row) ? undefined : shape.fileListId?.(url),
+        source: sourceOf(shape, url),
       };
     },
 

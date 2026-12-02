@@ -2,6 +2,7 @@ import { storage } from 'wxt/utils/storage';
 import type { Instance, Category, CrossSeedProposals } from '@/lib/api';
 import type { TorrentFileData } from '@/lib/messaging';
 import type { PageLink } from '@/lib/requests';
+import type { CacheEntries } from '@/lib/answer-cache';
 
 export interface Favorite {
   instanceId: string;
@@ -100,3 +101,8 @@ export interface OneTimePathPending {
 export const oneTimePathPending = storage.defineItem<OneTimePathPending | null>('session:oneTimePathPending', {
   fallback: null,
 });
+
+// Session area: memory only, gone when the browser closes, and out of reach of content scripts.
+// What the background remembers of qui's answers to page checks (see `PageAnswers` in requests.ts).
+export const pageMatches = storage.defineItem<CacheEntries | null>('session:pageMatches', { fallback: null });
+export const torrentSources = storage.defineItem<CacheEntries | null>('session:torrentSources', { fallback: null });

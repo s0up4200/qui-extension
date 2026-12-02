@@ -505,6 +505,10 @@ export default function App() {
                   {message}
                 </Text>
               )}
+
+              <Text size="1" color="gray">
+                Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
+              </Text>
             </Flex>
           </Card>
 

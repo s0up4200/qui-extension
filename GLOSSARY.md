@@ -36,6 +36,10 @@ _Avoid_: scan, page scan
 The marker that a page check draws on a torrent link. It is one of: you have this torrent, qui has this release, N/M episodes in qui.
 _Avoid_: tag, label, indicator
 
+**Torrent source**:
+The site and the tracker's own number for a torrent, as "host:number". A page check reads it from a download link, and from the links in a torrent's comment in qBittorrent. A release that qui holds is the row's own torrent when its comment names the row's source.
+_Avoid_: torrent ID (that is the tracker's number alone), origin
+
 **Automatic site**:
 A site where the user turned on "Check this site automatically". The extension holds access to it only while the switch is on.
 _Avoid_: enabled site, watched site

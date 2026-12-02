@@ -17,6 +17,7 @@ function page(url: string, body: string) {
       magnet: torrent.magnet,
       fileUrl: torrent.fileUrl,
       fileListId: torrent.fileListId,
+      source: torrent.source,
     };
   };
   const named = (row: string, selector = '') => {
@@ -41,12 +42,12 @@ describe('torrentLink', () => {
     expect(link('magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some.Film.2020&xl=10')).toMatchObject({
       row: 'row', magnet: { hash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a', name: 'Some.Film.2020', size: 10 },
     });
-    for (const href of [
-      'https://tracker.test/dl/Some.Show.S01.torrent?passkey=x',
-      'https://tracker.test/torrents/download/123',
-      'https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501',
-    ]) {
-      expect(link(href)).toMatchObject({ row: 'row', fileUrl: href, fileListId: undefined });
+    for (const [href, source] of [
+      ['https://tracker.test/dl/Some.Show.S01.torrent?passkey=x', undefined],
+      ['https://tracker.test/torrents/download/123', 'tracker.test:123'],
+      ['https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501', 'tracker.test:501'],
+    ] as const) {
+      expect(link(href)).toMatchObject({ row: 'row', fileUrl: href, fileListId: undefined, source });
     }
   });
 
@@ -78,7 +79,7 @@ describe('torrentLink', () => {
     const album = page('https://album.test/torrents.php?id=5', body);
 
     expect(album.link('torrents.php?action=download&id=99&torrent_pass=x')).toMatchObject({
-      row: 'row', anchor: 'group', fileListId: '99',
+      row: 'row', anchor: 'group', fileListId: '99', source: 'album.test:99',
     });
     expect(page('https://album.test/torrents.php?searchstr=x', body).link('torrents.php?action=download&id=99&torrent_pass=x'))
       .toBeNull();

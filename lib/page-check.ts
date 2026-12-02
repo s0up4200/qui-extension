@@ -3,7 +3,7 @@ import type { BackgroundRequest, RequestResult } from './requests';
 import { folderName, readLayout } from './page-layouts';
 import type { Magnet } from './torrent-links';
 
-type PageRequest = 'check-hashes' | 'check-release' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
+type PageRequest = 'check-hashes' | 'check-release' | 'check-sources' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
 
 export type SendToBackground = <K extends PageRequest>(request: BackgroundRequest<K>) => Promise<RequestResult<K>>;
 
@@ -46,10 +46,19 @@ interface TorrentRow {
   magnet?: Magnet;
   fileUrl?: string;
   fileListId?: string;
+  source?: string;
   anchor: Element;
   releaseKey?: string;
   ticket: number;
   addedRechecks: number;
+}
+
+type ReleaseBadge = Extract<PageBadge, { kind: 'has-release' }>;
+
+interface RowAnswer {
+  row: TorrentRow;
+  ticket: number;
+  badge: PageBadge | null;
 }
 
 interface ReleaseQuery {
@@ -96,21 +105,21 @@ export function nameSelectorFor(row: Element, target: Element, rows: Element[]):
 }
 
 const BADGE_STYLE = `
-:host { all: initial; display: inline-block; margin: 0 0 0 6px; vertical-align: middle; }
+:host { all: initial; display: inline; margin: 0 0 0 4px; }
 button {
-  all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px;
-  padding: 1px 8px 1px 3px; border-radius: 999px; white-space: nowrap;
-  font: 600 11px/16px system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; cursor: pointer;
+  all: unset; display: inline-block; padding: 0 4px; border-radius: 3px; white-space: nowrap; vertical-align: 1px;
+  font: 700 9px/13px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.02em; color: #fff; cursor: pointer;
 }
 button[disabled] { cursor: default; }
-button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.mark { padding: 0 5px; border-radius: 999px; background: rgb(0 0 0 / 0.28); font-weight: 800; letter-spacing: 0.02em; }
-.have { background: oklch(0.55 0.19 260); }
+button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.have { background: oklch(0.55 0.17 260); }
 .ready { background: oklch(0.55 0.15 150); }
 .pending { background: oklch(0.5 0.01 260); }
 `;
 
 interface BadgeView {
+  /** The few characters on the badge. */
+  text: string;
   label: string;
   title: string;
   tone: 'have' | 'ready' | 'pending';
@@ -119,10 +128,11 @@ interface BadgeView {
 function badgeView(badge: ShownBadge): BadgeView {
   switch (badge.kind) {
     case 'have-torrent':
-      return { label: 'You have this torrent', title: `${badge.instanceName}: ${badge.torrentName}`, tone: 'have' };
+      return { text: 'qui ✓', label: 'You have this torrent', title: `${badge.instanceName}: ${badge.torrentName}`, tone: 'have' };
     case 'has-release': {
       const notes = [badge.ready ? '' : 'still downloading', badge.byNameOnly ? 'matched by name only' : ''].filter(Boolean);
       return {
+        text: badge.ready ? 'qui ✓' : 'qui …',
         label: 'qui has this release',
         title: `${badge.instanceName}: ${badge.torrentName}${notes.length ? ` (${notes.join(', ')})` : ''}`,
         tone: badge.ready ? 'ready' : 'pending',
@@ -130,6 +140,7 @@ function badgeView(badge: ShownBadge): BadgeView {
     }
     case 'episodes':
       return {
+        text: badge.total > 0 ? `qui ${badge.held}/${badge.total}` : `qui ${badge.held}`,
         label: badge.total > 0 ? `${badge.held}/${badge.total} episodes in qui` : `${badge.held} episodes in qui`,
         title: `${badge.instanceName} holds ${badge.held} episodes of this season pack`,
         tone: 'ready',
@@ -213,6 +224,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       if (!torrent.details) row.urls.add(link.href);
       row.magnet ??= torrent.magnet;
       row.fileUrl ??= torrent.fileUrl;
+      row.source ??= torrent.source;
       if (torrent.fileListId) {
         row.fileListId ??= torrent.fileListId;
         row.anchor = torrent.anchor;
@@ -241,7 +253,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       pending.delete(row);
     }
     if (badge.kind === 'none' || stopped) return false;
-    const { label, title, tone } = badgeView(badge);
+    const { text, label, title, tone } = badgeView(badge);
     const host = document.createElement('span');
     host.setAttribute(BADGE_ATTRIBUTE, badge.kind);
     const shadow = host.attachShadow({ mode: 'open' });
@@ -250,14 +262,9 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = tone;
-    button.title = title;
-    const mark = document.createElement('span');
-    mark.className = 'mark';
-    mark.textContent = 'qui';
-    const text = document.createElement('span');
-    text.className = 'label';
-    text.textContent = label;
-    button.append(mark, text);
+    button.title = `${label}. ${title}`;
+    button.setAttribute('aria-label', label);
+    button.textContent = text;
     const click = clickAction(row, badge);
     if (click) {
       button.addEventListener('click', (event) => {
@@ -306,12 +313,12 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return name ? { name, size } : null;
   }
 
-  function nameBadge(row: TorrentRow, query: ReleaseQuery): Promise<PageBadge> {
+  function nameBadge(row: TorrentRow, query: ReleaseQuery, recheck: boolean): Promise<PageBadge> {
     const key = `${query.name}\n${query.size ?? ''}`;
     row.releaseKey = key;
     let badge = releaseBadges.get(key);
     if (!badge) {
-      badge = nameCheckSlot(() => deps.send({ type: 'check-release', ...query })).then((answer) => {
+      badge = nameCheckSlot(() => deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) })).then((answer) => {
         if (answer.refused) nameChecksRefused = true;
         return answer.badge;
       });
@@ -321,14 +328,38 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return badge;
   }
 
-  async function checkName(row: TorrentRow, ticket: number): Promise<boolean> {
-    if (nameChecksRefused) return false;
+  /** The badge that the name of a row gets; null once qui refuses name checks. */
+  async function nameAnswer(row: TorrentRow, recheck: boolean): Promise<PageBadge | null> {
+    if (nameChecksRefused) return null;
     const query = await releaseQuery(row);
-    if (!query || nameChecksRefused) return draw(row, ticket, NONE);
-    return draw(row, ticket, await nameBadge(row, query));
+    if (!query || nameChecksRefused) return NONE;
+    return nameBadge(row, query, recheck);
   }
 
-  async function checkRows(candidates: Element[]): Promise<{ checked: number; badges: number }> {
+  /**
+   * A release that qui holds is this row's own torrent when its comment names the row's source.
+   * One request per instance for the whole pass; a failure leaves the release badges as they are.
+   */
+  async function findOwnTorrents(answers: RowAnswer[]): Promise<void> {
+    const byInstance = new Map<string, RowAnswer[]>();
+    for (const answer of answers) {
+      if (answer.badge?.kind !== 'has-release' || !answer.row.source) continue;
+      const list = byInstance.get(answer.badge.instanceId) ?? [];
+      list.push(answer);
+      byInstance.set(answer.badge.instanceId, list);
+    }
+    await Promise.all([...byInstance].map(async ([instanceId, list]) => {
+      const rows = list.map(({ row, badge }) => ({ hash: (badge as ReleaseBadge).hash, source: row.source! }));
+      const own = await deps.send({ type: 'check-sources', instanceId, rows }).catch((): string[] => []);
+      for (const answer of list) {
+        const { hash, instanceName, torrentName } = answer.badge as ReleaseBadge;
+        if (own.includes(hash)) answer.badge = { kind: 'have-torrent', instanceId, instanceName, hash, torrentName };
+      }
+    }));
+  }
+
+  /** `recheck` asks qui again, past the answers that the background remembers. */
+  async function checkRows(candidates: Element[], recheck = false): Promise<{ checked: number; badges: number }> {
     const fresh: TorrentRow[] = [];
     for (const element of candidates) {
       const row = rows.get(element);
@@ -343,7 +374,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
     const unknown = [...exact].filter(([, badge]) => !badge).map(([hash]) => hash);
     if (unknown.length) {
-      const answer = deps.send({ type: 'check-hashes', hashes: unknown });
+      const answer = deps.send({ type: 'check-hashes', hashes: unknown, ...(recheck && { fresh: true }) });
       for (const hash of unknown) {
         const badge = answer.then((found) => found[hash] ?? NONE);
         exact.set(hash, badge);
@@ -351,18 +382,23 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         badge.catch(() => hashBadges.delete(hash));
       }
     }
-    let badges = 0;
-    await Promise.all(fresh.map(async (row) => {
+    const answers = (await Promise.all(fresh.map(async (row): Promise<RowAnswer | null> => {
       const ticket = ++row.ticket;
       try {
         const hash = row.magnet?.hash;
         const found = hash ? await exact.get(hash)! : NONE;
-        if (found.kind !== 'none' ? draw(row, ticket, found) : await checkName(row, ticket)) badges++;
+        return { row, ticket, badge: found.kind !== 'none' ? found : await nameAnswer(row, recheck) };
       } catch (err) {
         checked.delete(row.element);
         firstError ??= err;
+        return null;
       }
-    }));
+    }))).filter((answer) => answer !== null);
+    await findOwnTorrents(answers);
+    let badges = 0;
+    for (const { row, ticket, badge } of answers) {
+      if (badge && draw(row, ticket, badge)) badges++;
+    }
     return { checked: fresh.length, badges };
   }
 
@@ -377,7 +413,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       if (row.addedRechecks > 0) row.addedRechecks--;
       forget(row);
     }
-    void checkRows([...pending].map((r) => r.element));
+    void checkRows([...pending].map((r) => r.element), true);
   }
 
   function forget(row: TorrentRow): void {
@@ -484,7 +520,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         row.addedRechecks = ADDED_RECHECKS;
         forget(row);
       }
-      void checkRows(matching.map((r) => r.element));
+      void checkRows(matching.map((r) => r.element), true);
     },
     pick,
     stop() {
