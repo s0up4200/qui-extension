@@ -34,6 +34,12 @@ describe('parseSize', () => {
     expect(parseSize('900 B')).toEqual({ bytes: 900, margin: 0 });
   });
 
+  test('reads a size whose thousands are grouped, with either decimal mark', () => {
+    expect(parseSize('1,012.34 MB')).toEqual({ bytes: Math.round(1012.34 * 1024 ** 2), margin: Math.floor(0.005 * 1024 ** 2) });
+    expect(parseSize('1.234,5 MiB')).toEqual({ bytes: Math.round(1234.5 * 1024 ** 2), margin: Math.floor(0.05 * 1024 ** 2) });
+    expect(parseSize('1,234,567 KB')).toEqual({ bytes: 1234567 * 1024, margin: 512 });
+  });
+
   test('a row without a size has none', () => {
     expect(parseSize('5.1 surround, 2 seeders')).toBeUndefined();
   });

@@ -46,13 +46,19 @@ export function parseMagnet(href: string): Magnet | null {
 
 const UNITS: Record<string, number> = { b: 0, kb: 1, kib: 1, mb: 2, mib: 2, gb: 3, gib: 3, tb: 4, tib: 4 };
 
+function wholeAndFraction(number: string): [whole: string, fraction: string] {
+  const mark = Math.max(number.lastIndexOf('.'), number.lastIndexOf(','));
+  if (mark < 0 || number.indexOf(number[mark]!) !== mark) return [number.replace(/[.,]/g, ''), ''];
+  return [number.slice(0, mark).replace(/[.,]/g, ''), number.slice(mark + 1)];
+}
+
 export function parseSize(text: string): PageSize | undefined {
-  const found = /(\d+)(?:[.,](\d+))?\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\b/i.exec(text);
+  const found = /(\d(?:[\d.,]*\d)?)\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\b/i.exec(text);
   if (!found) return undefined;
-  const fraction = found[2] ?? '';
-  const unit = 1024 ** UNITS[found[3]!.toLowerCase()]!;
+  const [whole, fraction] = wholeAndFraction(found[1]!);
+  const unit = 1024 ** UNITS[found[2]!.toLowerCase()]!;
   return {
-    bytes: Math.round(Number(`${found[1]}.${fraction || '0'}`) * unit),
+    bytes: Math.round(Number(`${whole}.${fraction || '0'}`) * unit),
     margin: Math.floor(unit * 0.5 * 10 ** -fraction.length),
   };
 }
