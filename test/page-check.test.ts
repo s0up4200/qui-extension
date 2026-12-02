@@ -451,6 +451,19 @@ describe('a numbered list with magnets', () => {
     expect(page.ticks).toEqual([]);
   });
 
+  test('a check that stops while qui answers by hash sends no name check afterwards', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.check.stop();
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((request) => request.type === 'check-release')).toEqual([]);
+  });
+
   test('a row that leaves the page while its answer is on the way is not checked again', async () => {
     const { held, letGo } = holdAnswers();
     const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) }, held });

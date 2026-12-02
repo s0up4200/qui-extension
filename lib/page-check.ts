@@ -368,7 +368,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     row.releaseKey = key;
     let badge = releaseBadges.get(key);
     if (!badge) {
-      badge = nameCheckSlot(() => deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) })).then((answer) => {
+      badge = nameCheckSlot(async () => stopped ? { badge: NONE, refused: false } : deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) })).then((answer) => {
         if (answer.refused) nameChecks = 'refused';
         return answer.badge;
       });
