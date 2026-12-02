@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { readLayout } from '../lib/page-layouts';
+import { readLayout, type KnownRow } from '../lib/page-layouts';
 
 function page(url: string, body: string) {
   const window = new Window({ url });
@@ -21,9 +21,21 @@ function page(url: string, body: string) {
       source: torrent.source,
     };
   };
-  const named = (row: string, selector = '') => {
-    const found = layout.rowName(document.getElementById(row)!, new Set(), selector);
-    return found && { name: found.name, element: found.element?.id };
+  const known = (row: string): KnownRow => {
+    const element = document.getElementById(row)!;
+    const found: KnownRow = { element, urls: new Set() };
+    for (const a of element.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const torrent = layout.torrentLink(a);
+      if (!torrent) continue;
+      if (!torrent.details) (found.urls as Set<string>).add(a.href);
+      found.magnet ??= torrent.magnet;
+      found.fileListId ??= torrent.fileListId;
+    }
+    return found;
+  };
+  const named = (row: string, selector = ''): { name?: string; element?: string; fileListId?: string } | null => {
+    const found = layout.rowName(known(row), selector);
+    return found && ('fileListId' in found ? found : { name: found.name, element: found.element?.id });
   };
   const sized = (row: string) => layout.rowSize(document.getElementById(row)!, undefined);
   return { layout, link, named, sized };
@@ -96,6 +108,26 @@ describe('torrentLink', () => {
 });
 
 describe('rowName', () => {
+  test('takes a row name from the pick, then the row, then the magnet, then the file list, then a guess', () => {
+    const cells = {
+      picked: '<td><span id="picked">Picked.Name.2020.1080p.WEB-DL-GRP</span></td>',
+      magnet: '<td><a href="magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&amp;dn=Magnet.Name.2020.1080p.WEB-DL-GRP">M</a></td>',
+      fileList: '<td><a href="torrents.php?action=download&amp;id=99">DL</a></td>',
+      guessed: '<td><a id="guessed" href="torrents.php?id=5&amp;torrentid=99">Guessed.Name.2020.1080p.WEB-DL-GRP</a></td>',
+    };
+    const row = (stated: boolean, ...parts: (keyof typeof cells)[]) =>
+      `<table><tr id="row"${stated ? ' data-releasename="Stated.Name.2020.1080p.WEB-DL-GRP"' : ''}>${parts.map((p) => cells[p]).join('')}</tr></table>`;
+    const album = 'https://album.test/torrents.php?id=5';
+
+    expect(page(album, row(true, 'picked', 'magnet', 'fileList')).named('row', '#picked')).toEqual({ name: 'Picked.Name.2020.1080p.WEB-DL-GRP', element: 'picked' });
+    expect(page(album, row(true, 'picked', 'magnet', 'fileList')).named('row')?.name).toBe('Stated.Name.2020.1080p.WEB-DL-GRP');
+    expect(page(album, row(false, 'picked', 'magnet', 'fileList')).named('row')).toEqual({ name: 'Magnet.Name.2020.1080p.WEB-DL-GRP', element: undefined });
+    expect(page(album, row(false, 'fileList', 'guessed')).named('row')).toEqual({ fileListId: '99' });
+    expect(page(album, row(false, 'fileList', 'guessed')).named('row', '#picked')).toEqual({ fileListId: '99' });
+    expect(page(LIST, `<table><tr id="row"><td><a id="guessed" href="/torrents/9">Guessed.Name.2020.1080p.WEB-DL-GRP</a></td>
+      <td><a href="/torrents/download/9">DL</a></td></tr></table>`).named('row')).toEqual({ name: 'Guessed.Name.2020.1080p.WEB-DL-GRP', element: 'guessed' });
+  });
+
   const FORMAT_ROW = `<h1><a href="/title/1">Some Film</a> <a href="/year">2025</a></h1>
     <table><tr id="row">
       <td><a id="name" href="https://format.test/torrents/some-film-2025-proper-1080p-web-dl-h264-grp.7"> H.264 / MKV / WEB-DL / 1080p / GRP </a></td>

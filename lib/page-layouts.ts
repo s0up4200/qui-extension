@@ -13,14 +13,18 @@ export interface FoundLink {
   details?: true;
 }
 
-export interface RowName {
-  name: string;
-  element?: Element;
+export type RowName = { name: string; element?: Element } | { fileListId: string };
+
+export interface KnownRow {
+  element: Element;
+  urls: ReadonlySet<string>;
+  magnet?: Magnet;
+  fileListId?: string;
 }
 
 export interface PageLayout {
   torrentLink(link: HTMLAnchorElement): FoundLink | null;
-  rowName(row: Element, ownLinks: ReadonlySet<string>, selector: string): RowName | null;
+  rowName(row: KnownRow, selector: string): RowName | null;
   rowSize(row: Element, skip: Element | undefined): PageSize | undefined;
   folderOnPage(torrentId: string): string | null | undefined;
 }
@@ -211,8 +215,8 @@ export function readLayout(document: Document): PageLayout {
     return single;
   }
 
-  function guess(row: Element, ownLinks: ReadonlySet<string>): RowName | null {
-    let best: (RowName & { score: number }) | null = null;
+  function guess(row: Element, ownLinks: ReadonlySet<string>): { name: string; element: Element } | null {
+    let best: { name: string; element: Element; score: number } | null = null;
     for (const element of row.querySelectorAll(NAME_CANDIDATES)) {
       if (ownLinks.has((element as HTMLAnchorElement).href)) continue;
       const url = hrefOf(element, page);
@@ -225,7 +229,17 @@ export function readLayout(document: Document): PageLayout {
     return best && { name: best.name, element: best.element };
   }
 
-  function picked(row: Element, selector: string): RowName | null {
+  function withBuiltName(found: { name: string; element?: Element }): RowName {
+    const url = found.element && hrefOf(found.element, page);
+    if (!url) return found;
+    for (const shape of SHAPES) {
+      const built = shape.details(url) ? shape.buildName?.(url, found.name, heading) : null;
+      if (built) return { name: built, element: found.element };
+    }
+    return found;
+  }
+
+  function picked(row: Element, selector: string): { name: string; element: Element } | null {
     let element: Element | null;
     try {
       element = row.querySelector(selector);
@@ -257,19 +271,15 @@ export function readLayout(document: Document): PageLayout {
       };
     },
 
-    rowName(row, ownLinks, selector) {
-      const stated = statedName(row);
-      const guessed = () => unnamed.has(row) ? null : guess(row, ownLinks);
-      if (stated && !selector) return { name: stated, element: guessed()?.element };
-      const found = (selector ? picked(row, selector) : guessed())
-        ?? (singleTorrent().row === row ? { name: singleTorrent().name } : null);
-      const url = found?.element && hrefOf(found.element, page);
-      if (!found || !url) return found;
-      for (const shape of SHAPES) {
-        const built = shape.details(url) ? shape.buildName?.(url, found.name, heading) : null;
-        if (built) return { name: built, element: found.element };
-      }
-      return found;
+    rowName({ element: row, urls, magnet, fileListId }, selector) {
+      const chosen = selector ? picked(row, selector) : null;
+      if (chosen) return withBuiltName(chosen);
+      const guessed = () => unnamed.has(row) ? null : guess(row, urls);
+      const given = statedName(row) || magnet?.name;
+      if (given) return { name: given, element: guessed()?.element };
+      if (fileListId) return { fileListId };
+      const found = (selector ? null : guessed()) ?? (singleTorrent().row === row ? { name: singleTorrent().name } : null);
+      return found && withBuiltName(found);
     },
 
     rowSize(row, skip) {

@@ -292,8 +292,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       button.disabled = true;
     }
     shadow.append(style, button);
-    const named = row.fileListId ? null : layout.rowName(row.element, row.urls, nameSelector);
-    placeBadge(host, row.element, named?.element ?? row.label, row.anchor);
+    placeBadge(host, row.element, nameElement(row) ?? row.label, row.anchor);
     return true;
   }
 
@@ -316,10 +315,16 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
   }
 
+  function nameElement(row: TorrentRow): Element | undefined {
+    const named = layout.rowName(row, nameSelector);
+    return named && 'name' in named ? named.element : undefined;
+  }
+
   async function releaseQuery(row: TorrentRow): Promise<ReleaseQuery | null> {
-    const named = layout.rowName(row.element, row.urls, nameSelector);
-    const size = row.magnet?.size ?? layout.rowSize(row.element, named?.element);
-    const name = row.magnet?.name ?? (row.fileListId ? await fileListName(row.fileListId) : named?.name);
+    const named = layout.rowName(row, nameSelector);
+    if (!named) return null;
+    const size = row.magnet?.size ?? layout.rowSize(row.element, 'name' in named ? named.element : undefined);
+    const name = 'name' in named ? named.name : await fileListName(named.fileListId);
     return name ? { name, size } : null;
   }
 
