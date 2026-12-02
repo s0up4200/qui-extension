@@ -4,6 +4,7 @@ import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
+import type { PickResult } from './page-check';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
 import { commentSources } from './page-layouts';
 import { splitSource, type PageSize } from './torrent-links';
@@ -12,6 +13,31 @@ export interface RequestSender {
   tabId?: number;
   frameId?: number;
   url?: string;
+  contentScript?: boolean;
+}
+
+export const CONTENT_SCRIPT_REQUESTS = [
+  'start-page-check',
+  'check-hashes',
+  'check-sources',
+  'check-release',
+  'open-torrent-in-qui',
+  'open-cross-seed-from-page',
+  'save-pick',
+] as const satisfies readonly RequestName[];
+
+export type ContentScriptRequest = (typeof CONTENT_SCRIPT_REQUESTS)[number];
+
+export function requestSender(
+  sender: { tab?: { id?: number }; frameId?: number; url?: string },
+  extensionUrl: string,
+): RequestSender {
+  return {
+    tabId: sender.tab?.id,
+    frameId: sender.frameId,
+    url: sender.url,
+    contentScript: sender.tab !== undefined && !sender.url?.startsWith(extensionUrl),
+  };
 }
 
 export interface PageLink {
@@ -31,6 +57,7 @@ export interface PageDeps {
   removeSite(site: string): Promise<void>;
   pageAdded(link: PageLink): Promise<void>;
   nameSelector(pageUrl: string | undefined): Promise<string>;
+  savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
 }
 
 export interface ReleaseCheck {
@@ -41,6 +68,7 @@ export interface ReleaseCheck {
 export type NameChecks = 'allowed' | 'refused' | 'no-instances';
 
 const NAME_CHECKS_REFUSED = 'name-checks-refused';
+const RELEASE_NAME_MAX = 300;
 
 export interface RequestDeps {
   qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
@@ -178,7 +206,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const known = fresh ? undefined : (await lookup.read([key])).get(key) as PageBadge | undefined;
       if (known) return { badge: known, refused: false };
       const instances = await pages.instances();
-      if (instances.length === 0) return { badge: NONE, refused: false };
+      if (instances.length === 0 || name.length > RELEASE_NAME_MAX) return { badge: NONE, refused: false };
       const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
       await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
@@ -193,6 +221,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
       return { nameSelector, nameChecks };
     },
+    'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);
       url.searchParams.set('q', hash);
@@ -234,6 +263,9 @@ export async function handleRequest(
   const { type, ...params } = (message ?? {}) as { type?: unknown };
   if (typeof type !== 'string' || !Object.hasOwn(handlers, type)) {
     return { success: false, error: { kind: 'other', message: 'Unknown message type' } };
+  }
+  if (sender.contentScript && !(CONTENT_SCRIPT_REQUESTS as readonly string[]).includes(type)) {
+    return { success: false, error: { kind: 'other', message: 'A web page cannot send this request' } };
   }
   const handler = handlers[type as RequestName] as (params: object, sender: RequestSender) => Promise<unknown>;
   try {

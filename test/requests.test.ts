@@ -4,7 +4,7 @@ import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
-import { createRequestHandlers, handleRequest, type RequestDeps } from '../lib/requests';
+import { createRequestHandlers, handleRequest, requestSender, type RequestDeps } from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
 import type { PageSize } from '../lib/torrent-links';
 
@@ -87,6 +87,7 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     removeSite: unused,
     pageAdded: async () => {},
     nameSelector: unused,
+    savePick: unused,
     ...over,
   };
 }
@@ -213,6 +214,41 @@ describe('handleRequest', () => {
   });
 });
 
+
+describe('a content script', () => {
+  const extension = 'chrome-extension://abcdef/';
+
+  test('is a sender in a tab whose address is not a page of the extension', () => {
+    expect(requestSender({ tab: { id: 4 }, frameId: 0, url: 'https://tracker.test/torrents' }, extension))
+      .toEqual({ tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true });
+    expect(requestSender({ tab: { id: 4 }, frameId: 0 }, extension)).toMatchObject({ contentScript: true });
+    expect(requestSender({ tab: { id: 5 }, frameId: 0, url: `${extension}options.html` }, extension)).toMatchObject({ contentScript: false });
+    expect(requestSender({ url: `${extension}popup.html` }, extension)).toMatchObject({ contentScript: false });
+    expect(requestSender({}, extension)).toMatchObject({ contentScript: false });
+  });
+
+  test('may send only the requests of a page check', async () => {
+    const saved: unknown[] = [];
+    const { handlers } = setup({
+      saveConnection: async () => { saved.push('connection'); return unused(); },
+      pages: pages({ removeSite: async () => { saved.push('remove'); }, savePick: async (...args) => { saved.push(args); } }),
+    });
+    const page = { tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true };
+
+    for (const request of [
+      { type: 'save-connection', url: 'https://evil.test', apiKey: 'x', authUsername: '', authPassword: '' },
+      { type: 'remove-site', site: 'https://tracker.test' },
+      { type: 'list-directories', instanceId: '1', dirPath: '/' },
+    ]) {
+      expect(await handleRequest(handlers, request, page)).toEqual({
+        success: false, error: { kind: 'other', message: 'A web page cannot send this request' },
+      });
+    }
+    expect(await handleRequest(handlers, { type: 'save-pick', result: { ok: false, reason: 'cancelled' } }, page))
+      .toEqual({ success: true, data: undefined });
+    expect(saved).toEqual([['https://tracker.test/torrents', { ok: false, reason: 'cancelled' }]]);
+  });
+});
 
 describe('save-connection', () => {
   const oldCache = {
@@ -531,6 +567,13 @@ describe('page checks', () => {
     for (const [status, body] of unknown) {
       expect((await checkName(status, body)).badge).toEqual({ kind: 'none' });
     }
+  });
+
+  test('a release name over 300 characters gives no badge and asks nothing', async () => {
+    const { handlers } = setup();
+    expect(await handleRequest(handlers, { type: 'check-release', name: 'A'.repeat(301) })).toEqual({
+      success: true, data: { badge: { kind: 'none' }, refused: false },
+    });
   });
 
   test('a name check without enabled instances asks nothing', async () => {

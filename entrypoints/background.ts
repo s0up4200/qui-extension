@@ -21,6 +21,7 @@ import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } fro
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
+  lastPick,
   PAGE_CHECK_SCRIPT_FILE,
   pageCheckSites,
   sitePattern,
@@ -328,9 +329,17 @@ const pages: PageDeps = {
     const site = siteOf(pageUrl);
     return site ? (await siteSettings(site)).nameSelector : '';
   },
+  async savePick(pageUrl, result) {
+    const site = siteOf(pageUrl);
+    if (!site) throw new Error('A release name pick must come from a web page');
+    if (result.ok) await oneSiteChangeAtATime(() => updateSite(site, { nameSelector: result.selector }));
+    await lastPick.setValue({ site, ...result });
+  },
 };
 
 export default defineBackground(() => {
+  browser.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
+    ?.catch((err) => console.error('Could not keep the settings from content scripts:', err));
 
   // --- onInstalled: set up alarm and populate initial cache ---
   browser.runtime.onInstalled.addListener(() => {

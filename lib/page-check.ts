@@ -1,11 +1,9 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
-import type { BackgroundRequest, NameChecks, RequestResult } from './requests';
+import type { BackgroundRequest, ContentScriptRequest, NameChecks, RequestResult } from './requests';
 import { folderName, placeBadge, readLayout } from './page-layouts';
 import type { Magnet, PageSize } from './torrent-links';
 
-type PageRequest = 'check-hashes' | 'check-release' | 'check-sources' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
-
-export type SendToBackground = <K extends PageRequest>(request: BackgroundRequest<K>) => Promise<RequestResult<K>>;
+export type SendToBackground = <K extends ContentScriptRequest>(request: BackgroundRequest<K>) => Promise<RequestResult<K>>;
 
 export interface NearWatcher {
   observe(row: Element): void;

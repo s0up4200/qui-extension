@@ -40,6 +40,7 @@ When a correction repeats a rule here that nothing enforces, enforce it in the s
 | A page check never downloads a `.torrent` file. | `test/page-check.test.ts`: the page's `fetch` throws, and the request tests list each request. |
 | An answer from qui that arrives after a cache clear, a page check stop, or its row leaving the page changes nothing. | `AnswerCache.lookup()` drops the writes of a lookup from before a clear; `draw` in `page-check.ts` checks the row is current; tests in both. |
 | Pages reach qui only through background requests. | Nothing yet; see ADR 0001. |
+| A content script sends only the requests in `CONTENT_SCRIPT_REQUESTS`, and reads no storage. | `handleRequest` rejects the rest (tests in `test/requests.test.ts`); in Chrome the background limits `storage.local` to extension pages. |
 
 ## Architecture
 
@@ -50,7 +51,7 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 - **`background.ts`** — Service worker. Registers context menus on install, handles menu clicks by calling the qui API, manages a 15-minute alarm-based cache refresh, and registers the handlers of `lib/requests.ts` for the background requests of the pages.
 - **`popup/`** — Toolbar popup. Shows favorites (starred instance/category pairs) and connection status. `PageSection.tsx` holds "Check this page", the "Check this site automatically" switch, and "Pick the release name on this page". On an automatic site it shows one line in their place; the user turns the site off in options.
 - **`options/`** — Options page. Configures qui server URL, API key, host permissions, and favorites management. `PageChecks.tsx` lists the automatic sites and their name selectors.
-- **`page-check.content.ts`** — The page check, a content script with `registration: 'runtime'`. The popup injects it into one tab with `activeTab`, and the background registers it for each automatic site with `scripting.registerContentScripts`. Its return value is the summary that the popup shows.
+- **`page-check.content.ts`** — The page check, a content script with `registration: 'runtime'`. The popup injects it into one tab with `activeTab`, and the background registers it for each automatic site with `scripting.registerContentScripts`. Its return value is the summary that the popup shows. It gets its settings with `start-page-check` and sends a release name pick with `save-pick`.
 - **`other-path/`** — Window opened by the "Other path…" menu. Its URL carries the pending id, and it loads that payload with `read-one-time-path`. The user types a full path (with folder suggestions when qui reports `supportsPathAutocomplete`) and picks a category, and the window sends `apply-one-time-path` to the background. It gets the folder suggestions through the background, with `supports-path-autocomplete` and `list-directories`.
 - **`cross-seed/`** — Picker window opened by the "Cross-seed in qui" menu. Its URL carries the pending id, and it loads that payload with `read-cross-seed`. It lets the user pick the target torrent (ranked proposals, or a name search over the instance that pins any torrent through `pin-cross-seed-target`), category, and tags, then sends `apply-cross-seed` to the background. For a season pack on an instance that can link files, the picker selects several episode torrents; `check-cross-seed-assemble` previews the coverage and the apply goes through qui's assemble endpoint.
 
@@ -74,7 +75,7 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 - **`page-badge.ts`** — The one translation point from qui's answers to a page badge. An answer it does not know gives no badge.
 - **`page-layouts.ts`** — Owns every fact about how a tracker page shows torrents: the shapes of download and details links (a shape can let a details link alone make a row), the torrent source of a download link, where a row and its badge anchor sit, how a row gives its release name and its size (`rowName` alone orders the name sources: picked, stated on the row, the magnet, the file list, then guessed unless its shape has no names to guess, or the heading of a page with one download link; a picked or guessed name can be built from a format line), and the file lists of album pages. A new page layout is one shape there. It names page shapes, never trackers.
 - **`torrent-links.ts`** — Pure helpers: magnet parsing, sizes, and release-name scoring.
-- **`page-check-sites.ts`** — Per-site storage (automatic switch, name selector), and the last pick. Only the background writes the sites, one change at a time; pages send `set-automatic-site`, `set-name-selector`, or `remove-site`. The switch turns on only after the browser grants access to the site, and a site that loses access turns off.
+- **`page-check-sites.ts`** — Per-site storage (automatic switch, name selector), and the last pick. Only the background writes the sites and the last pick, one change at a time; pages send `set-automatic-site`, `set-name-selector`, `remove-site`, or `save-pick`. The switch turns on only after the browser grants access to the site, and a site that loses access turns off.
 
 ### Data Flow
 

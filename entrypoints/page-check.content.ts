@@ -3,7 +3,6 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { sendToBackground } from '@/lib/messaging';
 import { startPageCheck, type PageSummary } from '@/lib/page-check';
 import { fileListAddress } from '@/lib/page-layouts';
-import { lastPick, siteOf } from '@/lib/page-check-sites';
 import { errorMessage, type RequestResult } from '@/lib/requests';
 
 export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: string };
@@ -14,7 +13,6 @@ export default defineContentScript({
   registration: 'runtime',
   noScriptStartedPostMessage: true,
   async main(ctx): Promise<PageCheckRun> {
-    const site = siteOf(location.href);
     let start: RequestResult<'start-page-check'>;
     try {
       start = await sendToBackground({ type: 'start-page-check' });
@@ -44,12 +42,11 @@ export default defineContentScript({
     const onMessage = (message: PageCheckMessage, _sender: unknown, sendResponse: (response: true) => void) => {
       if (message?.type === 'page-check-added') {
         check.recheckLink(message.url);
-      } else if (message?.type === 'page-check-pick' && site) {
+      } else if (message?.type === 'page-check-pick') {
         sendResponse(true);
-        void check.pick().then(async (result) => {
-          if (result.ok) await sendToBackground({ type: 'set-name-selector', site, nameSelector: result.selector });
-          await lastPick.setValue({ site, ...result });
-        }).catch((err) => console.error('Could not save the release name pick:', err));
+        void check.pick()
+          .then((result) => sendToBackground({ type: 'save-pick', result }))
+          .catch((err) => console.error('Could not save the release name pick:', err));
       }
     };
     browser.runtime.onMessage.addListener(onMessage);

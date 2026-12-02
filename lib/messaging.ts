@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import {
   handleRequest,
+  requestSender,
   RequestError,
   type BackgroundRequest,
   type RequestHandlers,
@@ -33,7 +34,7 @@ export async function sendToBackground<K extends RequestName>(request: Backgroun
 /** Answers each background request in the background. */
 export function listenForRequests(handlers: RequestHandlers): void {
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    handleRequest(handlers, message, { tabId: sender.tab?.id, frameId: sender.frameId, url: sender.url }).then(sendResponse);
+    handleRequest(handlers, message, requestSender(sender, browser.runtime.getURL('/'))).then(sendResponse);
     return true;
   });
 }
