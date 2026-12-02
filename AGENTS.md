@@ -108,4 +108,4 @@ Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/
 
 ### Release
 
-Version bump, tag, store upload with `bun run submit`, the `.env.submit` layout, and store error meanings: see `docs/agents/release.md`.
+Highlights, version bump, tag, store upload with `bun run submit`, publishing the draft release, the `.env.submit` layout, and store error meanings: see `docs/agents/release.md`.
