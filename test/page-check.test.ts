@@ -461,6 +461,21 @@ describe('a list whose name links are laid out as boxes', () => {
   });
 });
 
+describe('a list that floats the spans of its rows', () => {
+  test('puts the badge after the row\'s details link, and the page\'s styles cannot move it', async () => {
+    const page = load('album-top-list.html', 'https://album.test/top10.php', {
+      sources: { 'album.test:7001': have('beef', 'Some.Show.S02E06.1080p.WEB-DL-GRP') },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const host = page.document.querySelector('[data-qui-badge]')!;
+    expect(host.previousElementSibling?.textContent).toBe('S02E06');
+    expect(page.window.getComputedStyle(host as never).float).not.toBe('right');
+    expect(page.window.getComputedStyle(host as never).display).toBe('inline');
+  });
+});
+
 describe('the page of one torrent', () => {
   test('names the torrent from its heading and size label, and puts the badge after the download link', async () => {
     const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {

@@ -3,6 +3,7 @@ import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, torre
 export interface FoundLink {
   row: Element;
   anchor: Element;
+  label?: Element;
   magnet?: Magnet;
   fileUrl?: string;
   fileListId?: string;
@@ -30,6 +31,7 @@ interface Shape {
   fileListId?(download: URL, page: URL): string | undefined;
   torrentId?(download: URL): string | undefined;
   anchor?(link: Element): Element;
+  label?(link: Element): Element | undefined;
   buildName?(details: URL, shown: string, heading: string): string | null;
   // A row that links only to the details page still names one torrent.
   detailsMakeRows?: boolean;
@@ -52,11 +54,14 @@ function isAlbumPage(url: URL): boolean {
   return url.pathname.endsWith('/torrents.php') && url.searchParams.has('id') && !url.searchParams.has('action');
 }
 
-function afterLinkGroup(link: Element): Element {
+function labelAfterGroup(link: Element): Element | undefined {
   const group = link.closest('span') ?? link;
   const cell = group.closest('td, li');
   const links = cell ? [...cell.querySelectorAll('a')].filter((a) => !group.contains(a)) : [];
-  return links.at(-1) ?? group;
+  return links.find((a) => {
+    const url = hrefOf(a, new URL(a.ownerDocument.URL));
+    return url !== null && isAlbumPage(url);
+  }) ?? links.at(-1);
 }
 
 const TORRENT_FILE: Shape = {
@@ -78,7 +83,8 @@ const ALBUM: Shape = {
   details: isAlbumPage,
   fileListId: (download, page) => isAlbumPage(page) ? download.searchParams.get('id') ?? undefined : undefined,
   torrentId: (download) => download.searchParams.get('id') ?? undefined,
-  anchor: afterLinkGroup,
+  anchor: (link) => link.closest('span') ?? link,
+  label: labelAfterGroup,
   unnamedRows: true,
 };
 
@@ -162,11 +168,11 @@ export function fileListAddress(pageUrl: string, torrentId: string): string {
   return url.href;
 }
 
-export function placeBadge(badge: Element, row: Element, name: Element | undefined, anchor: Element): void {
-  if (name?.isConnected && row.contains(name) && name !== row) {
-    const display = name.ownerDocument.defaultView?.getComputedStyle(name).display;
-    if (display && display !== 'inline') name.append(badge);
-    else name.after(badge);
+export function placeBadge(badge: Element, row: Element, label: Element | undefined, anchor: Element): void {
+  if (label?.isConnected && row.contains(label) && label !== row) {
+    const display = label.ownerDocument.defaultView?.getComputedStyle(label).display;
+    if (display && display !== 'inline') label.append(badge);
+    else label.after(badge);
   } else if (anchor.isConnected && row.contains(anchor) && anchor !== row) {
     anchor.after(badge);
   } else {
@@ -244,6 +250,7 @@ export function readLayout(document: Document): PageLayout {
       return {
         row,
         anchor: shape.anchor?.(link) ?? link,
+        label: shape.label?.(link),
         fileUrl: link.href,
         fileListId: statedName(row) ? undefined : shape.fileListId?.(url, page),
         source: sourceOf(shape, url),

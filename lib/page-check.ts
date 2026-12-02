@@ -48,6 +48,7 @@ interface TorrentRow {
   fileListId?: string;
   source?: string;
   anchor: Element;
+  label?: Element;
   releaseKey?: string;
   ticket: number;
   addedRechecks: number;
@@ -63,6 +64,8 @@ const FILE_LISTS_AT_ONCE = 2;
 const ADDED_RECHECKS = 5;
 const RECHECK_MS = 60_000;
 const BADGE_ATTRIBUTE = 'data-qui-badge';
+const BADGE_TAG = 'qui-badge';
+const HOST_STYLE = 'all: initial !important; display: inline !important; margin: 0 0 0 4px !important;';
 
 const CLASS_IS_STABLE = /^[a-z_-]+$/i;
 const STATE_CLASSES = new Set(['active', 'hover', 'focus', 'selected', 'open', 'hidden', 'show', 'odd', 'even']);
@@ -97,7 +100,6 @@ export function nameSelectorFor(row: Element, target: Element, rows: Element[]):
 }
 
 const BADGE_STYLE = `
-:host { all: initial; display: inline; margin: 0 0 0 4px; }
 button {
   all: unset; display: inline-block; padding: 0 4px; border-radius: 3px; white-space: nowrap; vertical-align: 1px;
   font: 700 9px/13px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.02em; color: #fff; cursor: pointer;
@@ -218,9 +220,11 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       row.magnet ??= torrent.magnet;
       row.fileUrl ??= torrent.fileUrl;
       row.source ??= torrent.source;
+      row.label ??= torrent.label;
       if (torrent.fileListId) {
         row.fileListId ??= torrent.fileListId;
         row.anchor = torrent.anchor;
+        row.label = torrent.label;
       }
     }
     if (sweep) {
@@ -247,8 +251,9 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
     if (badge.kind === 'none' || stopped) return false;
     const { text, label, title, tone } = badgeView(badge);
-    const host = document.createElement('span');
+    const host = document.createElement(BADGE_TAG);
     host.setAttribute(BADGE_ATTRIBUTE, badge.kind);
+    host.style.cssText = HOST_STYLE;
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = BADGE_STYLE;
@@ -270,7 +275,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     }
     shadow.append(style, button);
     const named = row.fileListId ? null : layout.rowName(row.element, row.urls, nameSelector);
-    placeBadge(host, row.element, named?.element, row.anchor);
+    placeBadge(host, row.element, named?.element ?? row.label, row.anchor);
     return true;
   }
 
