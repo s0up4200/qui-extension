@@ -1,7 +1,7 @@
 import type { DuplicateTorrent, Instance, ReleaseCheckAnswer } from './api';
 
 export type PageBadge =
-  | { kind: 'have-torrent'; instanceId: string; instanceName: string; hash: string; torrentName: string }
+  | { kind: 'have-torrent'; instanceId: string; instanceName: string; hash: string; torrentName: string; ready: boolean }
   | {
     kind: 'has-release';
     instanceId: string;
@@ -23,7 +23,7 @@ export function badgesFromDuplicates(instance: Instance, duplicates: DuplicateTo
   for (const torrent of duplicates) {
     for (const matched of torrent.matched_hashes ?? []) {
       const hash = matched.toLowerCase();
-      badges.set(hash, { kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash, torrentName: torrent.name });
+      badges.set(hash, { kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash, torrentName: torrent.name, ready: true });
     }
   }
   return badges;

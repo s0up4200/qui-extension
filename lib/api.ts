@@ -209,22 +209,34 @@ export interface CommentedTorrent {
   hash: string;
   name: string;
   comment: string;
+  progress: number;
 }
 
 const SITE_HOST = /^[a-z0-9.-]+$/;
 const TORRENT_ID = /^\d{1,15}$/;
 const MATCHES_PER_ID = 4;
 
-export async function findTorrentsBySource(instanceId: string, host: string, ids: string[]): Promise<CommentedTorrent[]> {
+export async function findTorrentsBySource(
+  instanceId: string,
+  host: string,
+  ids: string[],
+  { refresh = false }: { refresh?: boolean } = {},
+): Promise<CommentedTorrent[]> {
   if (!SITE_HOST.test(host) || ids.length === 0 || !ids.every((id) => TORRENT_ID.test(id))) return [];
   const expr = `Comment contains "${host}" && Comment matches "[^0-9](${ids.join('|')})([^0-9]|$)"`;
   const client = await getClient();
   const raw = await client
     .get(`api/instances/${instanceId}/torrents`, {
-      searchParams: { filters: JSON.stringify({ expr }), limit: ids.length * MATCHES_PER_ID, prefer: 'cached' },
+      searchParams: {
+        filters: JSON.stringify({ expr }),
+        limit: ids.length * MATCHES_PER_ID,
+        ...(!refresh && { prefer: 'cached' }),
+      },
     })
-    .json<{ torrents: { hash: string; name: string; comment?: string }[] | null }>();
-  return (raw.torrents ?? []).map(({ hash, name, comment }) => ({ hash: hash.toLowerCase(), name, comment: comment ?? '' }));
+    .json<{ torrents: { hash: string; name: string; comment?: string; progress?: number }[] | null }>();
+  return (raw.torrents ?? []).map(({ hash, name, comment, progress }) => ({
+    hash: hash.toLowerCase(), name, comment: comment ?? '', progress: progress ?? 0,
+  }));
 }
 
 /**

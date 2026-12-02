@@ -143,12 +143,12 @@ describe('findTorrentsBySource', () => {
     const asked: URL[] = [];
     stubFetch(async (request) => {
       asked.push(new URL(request.url));
-      return Response.json({ torrents: [{ hash: 'ABC', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12' }] });
+      return Response.json({ torrents: [{ hash: 'ABC', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12', progress: 0.5 }] });
     });
 
     const found = await findTorrentsBySource('2', 'album.test', ['12', '345']);
 
-    expect(found).toEqual([{ hash: 'abc', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12' }]);
+    expect(found).toEqual([{ hash: 'abc', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12', progress: 0.5 }]);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.pathname).toBe('/api/instances/2/torrents');
     expect(Object.fromEntries(asked[0]!.searchParams)).toEqual({
@@ -156,6 +156,18 @@ describe('findTorrentsBySource', () => {
       limit: '8',
       prefer: 'cached',
     });
+  });
+
+  test('a refresh lets qui bring its copy of the list up to date first', async () => {
+    const asked: URL[] = [];
+    stubFetch(async (request) => {
+      asked.push(new URL(request.url));
+      return Response.json({ torrents: [] });
+    });
+
+    await findTorrentsBySource('2', 'album.test', ['12'], { refresh: true });
+
+    expect(asked[0]!.searchParams.has('prefer')).toBe(false);
   });
 
   test('sends nothing for a site or an id that could change the filter', async () => {

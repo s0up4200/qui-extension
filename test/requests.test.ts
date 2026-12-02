@@ -331,7 +331,7 @@ describe('page checks', () => {
     expect(response).toEqual({
       success: true,
       data: {
-        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP' },
+        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP', ready: true },
       },
     });
   });
@@ -351,7 +351,7 @@ describe('page checks', () => {
     expect(response).toEqual({
       success: true,
       data: {
-        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP' },
+        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP', ready: true },
       },
     });
   });
@@ -523,11 +523,11 @@ describe('remembered answers', () => {
         calls.push(`hashes ${instanceId} ${hashes.join(',')}`);
         return [];
       },
-      findTorrentsBySource: async (instanceId, host, ids) => {
-        calls.push(`sources ${instanceId} ${host} ${ids.join(',')}`);
+      findTorrentsBySource: async (instanceId, host, ids, { refresh } = {}) => {
+        calls.push(`sources ${instanceId} ${host} ${ids.join(',')}${refresh ? ' refresh' : ''}`);
         return instanceId === '3' ? [] : [
-          { hash: 'abc', name: 'Held.Release-GRP', comment: 'https://album.test/torrents.php?id=9&torrentid=6397286' },
-          { hash: 'def', name: 'Other.Release-GRP', comment: 'https://album.test/torrents.php?id=6397287&torrentid=5' },
+          { hash: 'abc', name: 'Held.Release-GRP', comment: 'https://album.test/torrents.php?id=9&torrentid=6397286', progress: 0.4 },
+          { hash: 'def', name: 'Other.Release-GRP', comment: 'https://album.test/torrents.php?id=6397287&torrentid=5', progress: 1 },
         ];
       },
       ...over,
@@ -620,7 +620,9 @@ describe('remembered answers', () => {
     expect(first).toEqual({
       success: true,
       data: {
-        'album.test:6397286': { kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'abc', torrentName: 'Held.Release-GRP' },
+        'album.test:6397286': {
+          kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'abc', torrentName: 'Held.Release-GRP', ready: false,
+        },
       },
     });
     expect(second).toEqual(first);
@@ -638,6 +640,8 @@ describe('remembered answers', () => {
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1', 'album.test:2'] });
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], fresh: true });
 
-    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1']);
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], refresh: true });
+
+    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1', 'sources 3 album.test 1 refresh']);
   });
 });

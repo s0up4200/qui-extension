@@ -95,7 +95,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     return found;
   }
 
-  async function sourcesIn(instance: api.Instance, sources: string[]): Promise<Map<string, PageBadge>> {
+  async function sourcesIn(instance: api.Instance, sources: string[], refresh: boolean): Promise<Map<string, PageBadge>> {
     const idsByHost = new Map<string, string[]>();
     for (const source of sources) {
       const { host, id } = splitSource(source);
@@ -104,11 +104,16 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     const wanted = new Set(sources);
     const badges = new Map<string, PageBadge>();
     for (const [host, ids] of idsByHost) {
-      for (const torrent of await qui.findTorrentsBySource(instance.id, host, ids)) {
+      for (const torrent of await qui.findTorrentsBySource(instance.id, host, ids, { refresh })) {
         for (const source of commentSources(torrent.comment)) {
           if (!wanted.has(source) || badges.has(source)) continue;
           badges.set(source, {
-            kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash: torrent.hash, torrentName: torrent.name,
+            kind: 'have-torrent',
+            instanceId: instance.id,
+            instanceName: instance.name,
+            hash: torrent.hash,
+            torrentName: torrent.name,
+            ready: torrent.progress >= 1,
           });
         }
       }
@@ -157,8 +162,8 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'check-hashes': ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }) =>
       exactBadges('hash', hashes, fresh, async (instance, missing) =>
         badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
-    'check-sources': ({ sources, fresh = false }: { sources: string[]; fresh?: boolean }) =>
-      exactBadges('source', sources, fresh, sourcesIn),
+    'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
+      exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
     'check-release': async ({ name, size, fresh = false }: { name: string; size?: number; fresh?: boolean }): Promise<ReleaseCheck> => {
       const key = `name:${size ?? ''}:${name}`;
       const known = fresh ? undefined : (await answers.read([key])).get(key) as PageBadge | undefined;

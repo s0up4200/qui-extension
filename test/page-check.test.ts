@@ -15,7 +15,7 @@ function samplePage(name: string): string {
 }
 
 const have = (hash: string, torrentName: string): PageBadge => ({
-  kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash, torrentName,
+  kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash, torrentName, ready: true,
 });
 const release = (torrentName: string, ready: boolean): ReleaseCheck => ({
   badge: { kind: 'has-release', instanceId: '1', instanceName: 'seedbox', hash: 'f00d', torrentName, ready, byNameOnly: false },
@@ -388,6 +388,35 @@ describe('a numbered list without magnets', () => {
     await page.settled();
 
     expect(page.badges()).toMatchObject([{ row: '202', label: 'You have this torrent' }]);
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('right after an add, the row asks qui for an up-to-date list, shows grey while it downloads, and blue once done', async () => {
+    const sources: Record<string, PageBadge> = {};
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { sources });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.check.recheckLink('https://list.test/torrents/download/203');
+    await page.settled();
+    expect(page.badges()).toEqual([]);
+
+    sources['list.test:203'] = { ...have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE'), ready: false };
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges()).toMatchObject([{ row: '203', label: 'You have this torrent', tone: 'pending' }]);
+    expect(page.sent.filter((r) => r.type === 'check-sources')).toEqual([
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
+    ]);
+
+    sources['list.test:203'] = have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE');
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges()).toMatchObject([{ row: '203', tone: 'have' }]);
+    expect(page.sent.at(-1)).toEqual({ type: 'check-sources', sources: ['list.test:203'], fresh: true });
     page.ticks[0]!();
     expect(page.ticks).toEqual([]);
   });

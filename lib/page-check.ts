@@ -63,6 +63,7 @@ const NAME_CHECKS_AT_ONCE = 6;
 const FILE_LISTS_AT_ONCE = 2;
 const ADDED_RECHECKS = 5;
 const RECHECK_MS = 60_000;
+const ADDED_SETTLE_MS = 4_000;
 const BADGE_ATTRIBUTE = 'data-qui-badge';
 const BADGE_TAG = 'qui-badge';
 const HOST_STYLE = 'all: initial !important; display: inline !important; margin: 0 0 0 4px !important;';
@@ -122,7 +123,12 @@ interface BadgeView {
 function badgeView(badge: ShownBadge): BadgeView {
   switch (badge.kind) {
     case 'have-torrent':
-      return { text: 'qui ✓', label: 'You have this torrent', title: `${badge.instanceName}: ${badge.torrentName}`, tone: 'have' };
+      return {
+        text: badge.ready ? 'qui ✓' : 'qui …',
+        label: 'You have this torrent',
+        title: `${badge.instanceName}: ${badge.torrentName}${badge.ready ? '' : ' (still downloading)'}`,
+        tone: badge.ready ? 'have' : 'pending',
+      };
     case 'has-release': {
       const notes = [badge.ready ? '' : 'still downloading', badge.byNameOnly ? 'matched by name only' : ''].filter(Boolean);
       return {
@@ -243,7 +249,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
     const showsAdd = row.magnet?.hash || row.source ? badge.kind === 'have-torrent' : badge.kind !== 'none';
     if (showsAdd) row.addedRechecks = 0;
-    if ((badge.kind === 'has-release' && !badge.ready) || row.addedRechecks > 0) {
+    const downloading = (badge.kind === 'has-release' || badge.kind === 'have-torrent') && !badge.ready;
+    if (downloading || row.addedRechecks > 0) {
       pending.add(row);
       stopRechecks ??= deps.every(RECHECK_MS, recheckPending);
     } else {
@@ -355,8 +362,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return badges;
   }
 
-  /** `recheck` asks qui again, past the answers that the background remembers. */
-  async function checkRows(candidates: Element[], recheck = false): Promise<{ checked: number; badges: number }> {
+  async function checkRows(candidates: Element[], recheck?: 'pending' | 'added'): Promise<{ checked: number; badges: number }> {
     const due: TorrentRow[] = [];
     for (const element of candidates) {
       const row = rows.get(element);
@@ -368,14 +374,14 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     const byHash = exactBadges(due.map((row) => row.magnet?.hash), hashBadges,
       (hashes) => deps.send({ type: 'check-hashes', hashes, ...fresh }));
     const bySource = exactBadges(due.map((row) => row.magnet?.hash ? undefined : row.source), sourceBadges,
-      (sources) => deps.send({ type: 'check-sources', sources, ...fresh }));
+      (sources) => deps.send({ type: 'check-sources', sources, ...fresh, ...(recheck === 'added' && { refresh: true }) }));
     const drawn = await Promise.all(due.map(async (row) => {
       const ticket = ++row.ticket;
       try {
         const hash = row.magnet?.hash;
         const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
         const found = exact ? await exact : NONE;
-        const badge = found.kind !== 'none' ? found : await nameAnswer(row, recheck);
+        const badge = found.kind !== 'none' ? found : await nameAnswer(row, !!recheck);
         return badge !== null && draw(row, ticket, badge);
       } catch (err) {
         checked.delete(row.element);
@@ -393,11 +399,13 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       return;
     }
     if (document.hidden) return;
+    const added = [...pending].filter((row) => row.addedRechecks > 0);
     for (const row of pending) {
       if (row.addedRechecks > 0) row.addedRechecks--;
       forget(row);
     }
-    void checkRows([...pending].map((r) => r.element), true);
+    void checkRows(added.map((r) => r.element), 'added');
+    void checkRows([...pending].filter((row) => !added.includes(row)).map((r) => r.element), 'pending');
   }
 
   function forget(row: TorrentRow): void {
@@ -505,7 +513,13 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         row.addedRechecks = ADDED_RECHECKS;
         forget(row);
       }
-      void checkRows(matching.map((r) => r.element), true);
+      void checkRows(matching.map((r) => r.element), 'added');
+      const stopSettle = deps.every(ADDED_SETTLE_MS, () => {
+        stopSettle();
+        const waiting = matching.filter((row) => row.addedRechecks > 0);
+        for (const row of waiting) forget(row);
+        void checkRows(waiting.map((r) => r.element), 'added');
+      });
     },
     pick,
     stop() {
