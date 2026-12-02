@@ -5,7 +5,8 @@ import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed'
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
-import { commentSources, splitSource, type PageSize } from './torrent-links';
+import { commentSources } from './page-layouts';
+import { splitSource, type PageSize } from './torrent-links';
 
 export interface RequestSender {
   tabId?: number;

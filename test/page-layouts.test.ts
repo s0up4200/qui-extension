@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { readLayout, type KnownRow } from '../lib/page-layouts';
+import { commentSources, readLayout, type KnownRow } from '../lib/page-layouts';
+import { torrentSource } from '../lib/torrent-links';
 
 function page(url: string, body: string) {
   const window = new Window({ url });
@@ -187,5 +188,37 @@ describe('folderOnPage', () => {
     expect(layout.folderOnPage('1')).toBe('Artist - Album (2026) [FLAC]');
     expect(layout.folderOnPage('2')).toBeUndefined();
     expect(layout.folderOnPage('3')).toBeUndefined();
+  });
+});
+
+describe('commentSources', () => {
+  test('names the site and the number of the torrent that each link opens', () => {
+    expect(commentSources('https://www.list.test/torrents/521840')).toEqual(['list.test:521840']);
+    expect(commentSources('Uploaded at https://format.test/torrents/some-film-2025-1080p-grp.501 by someone'))
+      .toEqual(['format.test:501']);
+    expect(commentSources('https://album.test/torrents.php?torrentid=6397286')).toEqual(['album.test:6397286']);
+    expect(commentSources('https://www.movies.test/torrents.php?id=7&torrentid=12')).toEqual(['movies.test:12']);
+  });
+
+  test('a year, a codec, or another number in a link names no torrent', () => {
+    expect(commentSources('https://format.test/torrents/some-film-2025-1080p-ddp-5-1-grp.501')).toEqual(['format.test:501']);
+    expect(commentSources('https://www.movies.test/details.php?id=7&hit=1')).toEqual([]);
+    expect(commentSources('https://movies.test/torrents.php?id=7')).toEqual([]);
+  });
+
+  test('a comment without a link names nothing', () => {
+    expect(commentSources('')).toEqual([]);
+    expect(commentSources('Ripped by GRP, torrent 6397286')).toEqual([]);
+    expect(commentSources('https://not a link/1')).toEqual([]);
+  });
+
+  test('keeps at most 20 sources of a long comment', () => {
+    const comment = Array.from({ length: 30 }, (_, i) => `https://site.test/torrents/${i + 1}`).join(' ');
+    expect(commentSources(comment)).toHaveLength(20);
+  });
+
+  test('names a torrent the way its download link does', () => {
+    expect(torrentSource(new URL('https://WWW.Album.test/torrents.php?action=download&id=6397286'), '06397286'))
+      .toBe(commentSources('https://album.test/torrents.php?torrentid=6397286')[0]!);
   });
 });

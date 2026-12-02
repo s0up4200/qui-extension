@@ -82,9 +82,6 @@ export function releaseNameScore(text: string): number {
   return RELEASE_MARKS.reduce((score, [mark, points]) => score + (mark.test(name) ? points : 0), 0);
 }
 
-const COMMENT_URL = /https?:\/\/[^\s<>"'\]]+/gi;
-const SOURCES_PER_COMMENT = 20;
-
 function siteHost(host: string): string {
   return host.toLowerCase().replace(/^www\./, '');
 }
@@ -97,24 +94,4 @@ export function torrentSource(url: URL, torrentId: string): string {
 export function splitSource(source: string): { host: string; id: string } {
   const at = source.lastIndexOf(':');
   return { host: source.slice(0, at), id: source.slice(at + 1) };
-}
-
-const TORRENT_ID_PARAM = /^torrent_?id$/i;
-
-export function commentSources(comment: string): string[] {
-  const sources = new Set<string>();
-  for (const [text] of comment.matchAll(COMMENT_URL)) {
-    let url: URL;
-    try {
-      url = new URL(text);
-    } catch {
-      continue;
-    }
-    const named = [...url.searchParams].filter(([key]) => TORRENT_ID_PARAM.test(key)).map(([, value]) => value);
-    const parts = named.length ? named : [...url.pathname.split(/[/.\-_]/), ...url.searchParams.values()];
-    for (const part of parts) {
-      if (/^\d{1,15}$/.test(part)) sources.add(torrentSource(url, part));
-    }
-  }
-  return [...sources].slice(0, SOURCES_PER_COMMENT);
 }

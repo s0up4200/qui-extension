@@ -34,6 +34,7 @@ interface Shape {
   details(url: URL): boolean;
   fileListId?(download: URL, page: URL): string | undefined;
   torrentId?(download: URL): string | undefined;
+  linkedId?(link: URL): string | undefined;
   anchor?(link: Element): Element;
   label?(link: Element): Element | undefined;
   buildName?(details: URL, shown: string, heading: string): string | null;
@@ -76,6 +77,7 @@ const TORRENT_FILE: Shape = {
 const NUMBERED: Shape = {
   download: (url) => /\/torrents\/download\/\d+\/?$/.test(url.pathname),
   torrentId: (url) => /\/(\d+)\/?$/.exec(url.pathname)?.[1],
+  linkedId: (url) => /\/torrents\/(?:download\/)?(\d+)\/?$/.exec(url.pathname)?.[1],
   details: (url) => /\/torrents\/\d+\/?$/.test(url.pathname),
   detailsMakeRows: true,
 };
@@ -87,6 +89,7 @@ const ALBUM: Shape = {
   details: isAlbumPage,
   fileListId: (download, page) => isAlbumPage(page) ? download.searchParams.get('id') ?? undefined : undefined,
   torrentId: (download) => download.searchParams.get('id') ?? undefined,
+  linkedId: (url) => url.pathname.endsWith('/torrents.php') ? url.searchParams.get('torrentid') ?? undefined : undefined,
   anchor: (link) => link.closest('span') ?? link,
   label: labelAfterGroup,
   unnamedRows: true,
@@ -95,6 +98,7 @@ const ALBUM: Shape = {
 const FORMAT_LINE: Shape = {
   download: (url) => /^\/download\/[a-z0-9-]+\.\d+\/?$/.test(url.pathname),
   torrentId: (url) => /\.(\d+)\/?$/.exec(url.pathname)?.[1],
+  linkedId: (url) => /^\/(?:torrents|download)\/[a-z0-9-]+\.(\d+)\/?$/.exec(url.pathname)?.[1],
   details: (url) => /^\/torrents\/[a-z0-9-]+\.\d+\/?$/.test(url.pathname),
   buildName(details, shown, heading) {
     const parts = shown.split(' / ').map((part) => part.trim());
@@ -118,9 +122,28 @@ function hrefOf(element: Element, page: URL): URL | null {
   }
 }
 
-function sourceOf(shape: Shape, download: URL): string | undefined {
-  const id = shape.torrentId?.(download);
-  return id && /^\d{1,15}$/.test(id) ? torrentSource(download, id) : undefined;
+function sourceOf(url: URL, id: string | undefined): string | undefined {
+  return id && /^\d{1,15}$/.test(id) ? torrentSource(url, id) : undefined;
+}
+
+const COMMENT_URL = /https?:\/\/[^\s<>"'\]]+/gi;
+const SOURCES_PER_COMMENT = 20;
+
+export function commentSources(comment: string): string[] {
+  const sources = new Set<string>();
+  for (const [text] of comment.matchAll(COMMENT_URL)) {
+    let url: URL;
+    try {
+      url = new URL(text);
+    } catch {
+      continue;
+    }
+    for (const shape of SHAPES) {
+      const source = sourceOf(url, shape.linkedId?.(url));
+      if (source) sources.add(source);
+    }
+  }
+  return [...sources].slice(0, SOURCES_PER_COMMENT);
 }
 
 function statedName(row: Element): string {
@@ -267,7 +290,7 @@ export function readLayout(document: Document): PageLayout {
         label: shape.label?.(link),
         fileUrl: link.href,
         fileListId: statedName(row) ? undefined : shape.fileListId?.(url, page),
-        source: sourceOf(shape, url),
+        source: sourceOf(url, shape.torrentId?.(url)),
       };
     },
 
