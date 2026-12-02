@@ -10,6 +10,7 @@ export type CacheEntries = [key: string, value: unknown, written: number][];
 export interface AnswerLookup {
   read(keys: string[]): Promise<Map<string, unknown>>;
   write(entries: [key: string, value: unknown][]): Promise<void>;
+  cleared(): boolean;
 }
 
 export interface AnswerCache {
@@ -74,7 +75,7 @@ export function createAnswerCache(
   return {
     lookup() {
       const begun = clears;
-      return { read, write: (written) => write(written, begun) };
+      return { read, write: (written) => write(written, begun), cleared: () => begun !== clears };
     },
     async clear() {
       clears++;

@@ -127,6 +127,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       if (reply.status === 'rejected') continue;
       for (const [key, badge] of reply.value) found[key] ??= badge;
     }
+    if (lookup.cleared()) return {};
     if (!failed) await lookup.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
     return found;
   }
@@ -208,6 +209,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const instances = await pages.instances();
       if (instances.length === 0 || name.length > RELEASE_NAME_MAX) return { badge: NONE, refused: false };
       const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
+      if (lookup.cleared()) return { badge: NONE, refused: false };
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
       await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
       return check;

@@ -727,6 +727,30 @@ describe('remembered answers', () => {
     expect(calls).toEqual(['hashes 1 aa', 'hashes 3 aa', 'hashes 1 bb', 'hashes 3 bb', 'hashes 1 aa,bb', 'hashes 3 aa,bb']);
   });
 
+  test('an answer that arrives after a clear gives no badge, because it may come from the old server', async () => {
+    let answerRelease = () => {};
+    let answerHashes = () => {};
+    const { handlers, answers } = setup({
+      qui: qui({
+        checkRelease: () => new Promise((resolve) => { answerRelease = () => resolve({ status: 200, body: found }); }),
+        checkDuplicates: () => new Promise((resolve) => {
+          answerHashes = () => resolve([{ hash: 'aa', name, matched_hashes: ['aa'] } as never]);
+        }),
+      }),
+      pages: pages({ instances: async () => [{ id: '1', name: 'seedbox' }] }),
+    });
+
+    const release = handleRequest(handlers, { type: 'check-release', name });
+    const hashes = handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await answers.clear();
+    answerRelease();
+    answerHashes();
+
+    expect(await release).toEqual({ success: true, data: { badge: { kind: 'none' }, refused: false } });
+    expect(await hashes).toEqual({ success: true, data: {} });
+  });
+
   test('a hash check that one instance failed is not kept', async () => {
     const calls: string[] = [];
     const { handlers } = setup({
