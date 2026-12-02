@@ -771,6 +771,22 @@ describe('remembered answers', () => {
     expect(calls).toEqual([`release ${name}`, `release ${name}`, `release ${name}`, `release ${name}`]);
   });
 
+  test('a name check of a torrent still downloading is not remembered', async () => {
+    const { calls, fake } = counting({
+      checkRelease: async ({ name: asked }) => {
+        calls.push(`release ${asked}`);
+        return { status: 200, body: { ...found, matches: [{ ...found.matches[0]!, progress: 0.5 }] } };
+      },
+    });
+    const { handlers } = setup({ qui: fake });
+
+    const first = await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+    await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+
+    expect(first).toMatchObject({ data: { badge: { kind: 'has-release', ready: false } } });
+    expect(calls).toEqual([`release ${name}`, `release ${name}`]);
+  });
+
   test('a refused name check is not kept', async () => {
     const calls: string[] = [];
     const { handlers } = setup({
@@ -904,7 +920,7 @@ describe('remembered answers', () => {
     expect(releases).toEqual(['asked', 'asked', 'asked', 'asked']);
   });
 
-  test('a source check asks each instance once per site, and names the torrent whose comment names the source', async () => {
+  test('a source check asks each instance once per site, names the torrent whose comment names the source, and asks again only for a torrent still downloading', async () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake });
     const sources = ['album.test:6397286', 'album.test:6397287', 'movies.test:12'];
@@ -922,8 +938,8 @@ describe('remembered answers', () => {
     });
     expect(second).toEqual(first);
     expect(calls.sort()).toEqual([
-      'sources 1 album.test 6397286,6397287', 'sources 1 movies.test 12',
-      'sources 3 album.test 6397286,6397287', 'sources 3 movies.test 12',
+      'sources 1 album.test 6397286', 'sources 1 album.test 6397286,6397287', 'sources 1 movies.test 12',
+      'sources 3 album.test 6397286', 'sources 3 album.test 6397286,6397287', 'sources 3 movies.test 12',
     ]);
   });
 

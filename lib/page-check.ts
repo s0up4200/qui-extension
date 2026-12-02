@@ -1,5 +1,5 @@
 import type { ClickChoice } from './click-targets';
-import { NONE, type PageBadge, type ShownBadge } from './page-badge';
+import { NONE, stillDownloading, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, ContentScriptRequest, NameChecks, RequestResult } from './requests';
 import { folderName, placeBadge, readLayout } from './page-layouts';
 import type { Magnet, PageSize } from './torrent-links';
@@ -326,8 +326,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
     const showsAdd = row.magnet?.hash || row.source ? badge.kind === 'have-torrent' : badge.kind !== 'none';
     if (showsAdd) row.addedRechecks = 0;
-    const downloading = (badge.kind === 'has-release' || badge.kind === 'have-torrent') && !badge.ready;
-    if (downloading || row.addedRechecks > 0) {
+    if (stillDownloading(badge) || row.addedRechecks > 0) {
       pending.add(row);
       stopRechecks ??= every(RECHECK_MS, recheckPending);
     } else {

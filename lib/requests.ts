@@ -6,7 +6,7 @@ import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
 import type { ClickChoice, ClickTarget, TargetView } from './click-targets';
 import type { PickResult } from './page-check';
-import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
+import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, stillDownloading, type PageBadge } from './page-badge';
 import { commentSources } from './page-layouts';
 import { splitSource, type PageSize } from './torrent-links';
 
@@ -136,7 +136,11 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       for (const [key, badge] of reply.value) found[key] ??= badge;
     }
     if (lookup.cleared()) return {};
-    if (!failed) await lookup.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
+    if (!failed) {
+      await lookup.write(missing
+        .map((key): [string, PageBadge] => [keyOf(key), found[key] ?? NONE])
+        .filter(([, badge]) => !stillDownloading(badge)));
+    }
     return found;
   }
 
@@ -219,7 +223,8 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
       if (lookup.cleared()) return { badge: NONE, refused: false };
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
-      await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
+      if (check.refused) await lookup.write([[NAME_CHECKS_REFUSED, true]]);
+      else if (!stillDownloading(check.badge)) await lookup.write([[key, check.badge]]);
       return check;
     },
     'start-page-check': async (
