@@ -660,6 +660,23 @@ describe('a numbered list without magnets', () => {
     expect(await page.check.ready).toMatchObject({ refused: true });
   });
 
+  test('name checks still waiting their turn are not sent once qui refuses them', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `Show.Number.${i + 1}.S01.1080p.WEB-DL.DDP5.1.H.264-GRP`);
+    const rows = names.map((name, i) => `<tr class="torrent-search--list__row" data-torrent-id="${301 + i}">
+      <td class="torrent-search--list__overview"><div><a class="torrent-search--list__name" href="https://list.test/torrents/${301 + i}">${name}</a></div></td>
+      <td class="torrent-search--list__buttons"><a class="form__standard-icon-button" href="https://list.test/torrents/download/${301 + i}" title="Download">DL</a></td>
+      <td class="torrent-search--list__size"><span>9.8 GiB</span></td>
+    </tr>`).join('');
+    const refused: ReleaseCheck = { badge: { kind: 'none' }, refused: true };
+    const page = load(`<!DOCTYPE html><html><body><table class="data-table torrent-search--list__table"><tbody>${rows}</tbody></table></body></html>`,
+      'https://list.test/torrents', { names: Object.fromEntries(names.map((name) => [name, refused])) });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').length).toBeLessThan(names.length);
+  });
+
   test('a name selector overrides the guessed name', async () => {
     const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
     await page.check.ready;
