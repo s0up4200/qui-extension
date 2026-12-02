@@ -449,6 +449,23 @@ describe('an album page with file lists', () => {
     expectOnlyAllowedRequests(page.requests);
   });
 
+  test('uses the release name and the byte size that a row states, and fetches no file list', async () => {
+    const STATED = 'Some.Film.1979.1080p.BluRay.x264-GRP';
+    const page = load('album-stated-names.html', 'https://album.test/torrents.php?id=60', {
+      names: { [STATED]: release(STATED, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: STATED, size: 9876543210 },
+      { type: 'check-release', name: 'Some.Film.1979.720p.BluRay.x264-OTHER', size: Math.round(4.5 * GiB) },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'row601', label: 'qui has this release', after: 'x264 / MKV / Blu-ray / 1080p / GRP' }]);
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
   test('a badge click opens the picker for the row\'s download link', async () => {
     const page = load('album.html', 'https://album.test/torrents.php?id=55', {
       fileLists: { 1001: samplePage('filelist-1001.html') },

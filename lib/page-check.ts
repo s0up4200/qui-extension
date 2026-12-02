@@ -1,7 +1,7 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, RequestResult } from './requests';
 import { folderName, readLayout } from './page-layouts';
-import { parseSize, type Magnet } from './torrent-links';
+import type { Magnet } from './torrent-links';
 
 type PageRequest = 'check-hashes' | 'check-release' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
 
@@ -62,17 +62,6 @@ const FILE_LISTS_AT_ONCE = 2;
 const ADDED_RECHECKS = 5;
 const RECHECK_MS = 60_000;
 const BADGE_ATTRIBUTE = 'data-qui-badge';
-
-function sizeText(row: Element, skip: Element | undefined): string {
-  const parts: string[] = [];
-  const walk = (node: Node) => {
-    if (node === skip) return;
-    if (node.nodeType === 3) parts.push(node.textContent ?? '');
-    for (const child of node.childNodes) walk(child);
-  };
-  walk(row);
-  return parts.join(' ');
-}
 
 const CLASS_IS_STABLE = /^[a-z_-]+$/i;
 const STATE_CLASSES = new Set(['active', 'hover', 'focus', 'selected', 'open', 'hidden', 'show', 'odd', 'even']);
@@ -308,7 +297,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
 
   async function releaseQuery(row: TorrentRow): Promise<ReleaseQuery | null> {
     const named = layout.rowName(row.element, row.urls, nameSelector);
-    const size = row.magnet?.size ?? parseSize(sizeText(row.element, named?.element));
+    const size = row.magnet?.size ?? layout.rowSize(row.element, named?.element);
     if (row.fileListId) {
       const name = await fileListName(row.fileListId);
       return name ? { name, size } : null;

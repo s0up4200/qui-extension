@@ -21,7 +21,7 @@ function page(url: string, body: string) {
   };
   const named = (row: string, selector = '') => {
     const found = layout.rowName(document.getElementById(row)!, new Set(), selector);
-    return found && { name: found.name, element: found.element.id };
+    return found && { name: found.name, element: found.element?.id };
   };
   return { layout, link, named };
 }

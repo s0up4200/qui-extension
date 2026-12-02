@@ -1,4 +1,4 @@
-import { parseMagnet, RELEASE_NAME_MIN_SCORE, releaseNameScore, type Magnet } from './torrent-links';
+import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, type Magnet } from './torrent-links';
 
 export interface FoundLink {
   row: Element;
@@ -10,12 +10,13 @@ export interface FoundLink {
 
 export interface RowName {
   name: string;
-  element: Element;
+  element?: Element;
 }
 
 export interface PageLayout {
   torrentLink(link: HTMLAnchorElement): FoundLink | null;
   rowName(row: Element, ownLinks: ReadonlySet<string>, selector: string): RowName | null;
+  rowSize(row: Element, skip: Element | undefined): number | undefined;
   folderOnPage(torrentId: string): string | null | undefined;
 }
 
@@ -31,6 +32,8 @@ const DETAILS_LINK_BONUS = 2;
 const FORMAT_LINE_PARTS = 3;
 const FORMAT_LINE_TAG = /^(repack|proper|rerip)\d*$/;
 const NAME_CANDIDATES = 'a, [class*="name"], [class*="title"]';
+const STATED_NAME = 'data-releasename';
+const EXACT_SIZE = /^([\d,.\s]+) bytes$/;
 
 export function textOf(element: Element): string {
   return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -83,6 +86,30 @@ function hrefOf(element: Element, page: URL): URL | null {
   } catch {
     return null;
   }
+}
+
+function statedName(row: Element): string {
+  return row.getAttribute(STATED_NAME)?.trim() ?? '';
+}
+
+function exactSize(row: Element): number | undefined {
+  for (const element of row.querySelectorAll('[title]')) {
+    const found = EXACT_SIZE.exec(element.getAttribute('title')!.trim());
+    const size = found ? Number(found[1]!.replace(/[,.\s]/g, '')) : NaN;
+    if (Number.isSafeInteger(size) && size > 0) return size;
+  }
+  return undefined;
+}
+
+function textOutside(row: Element, skip: Element | undefined): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node === skip) return;
+    if (node.nodeType === 3) parts.push(node.textContent ?? '');
+    for (const child of node.childNodes) walk(child);
+  };
+  walk(row);
+  return parts.join(' ');
 }
 
 function folderPath(fileList: ParentNode): Element | null {
@@ -139,23 +166,30 @@ export function readLayout(document: Document): PageLayout {
       if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
       const shape = SHAPES.find((s) => s.download(url, page));
       if (!shape) return null;
+      const row = link.closest('tr, li') ?? link;
       return {
-        row: link.closest('tr, li') ?? link,
+        row,
         anchor: shape.anchor?.(link) ?? link,
         fileUrl: link.href,
-        fileListId: shape.fileListId?.(url),
+        fileListId: statedName(row) ? undefined : shape.fileListId?.(url),
       };
     },
 
     rowName(row, ownLinks, selector) {
+      const stated = statedName(row);
+      if (stated && !selector) return { name: stated, element: guess(row, ownLinks)?.element };
       const found = selector ? picked(row, selector) : guess(row, ownLinks);
-      const url = found && hrefOf(found.element, page);
+      const url = found?.element && hrefOf(found.element, page);
       if (!found || !url) return found;
       for (const shape of SHAPES) {
         const built = shape.details(url) ? shape.buildName?.(url, found.name, heading) : null;
         if (built) return { name: built, element: found.element };
       }
       return found;
+    },
+
+    rowSize(row, skip) {
+      return exactSize(row) ?? parseSize(textOutside(row, skip));
     },
 
     folderOnPage(torrentId) {
