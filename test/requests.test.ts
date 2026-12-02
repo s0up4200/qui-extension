@@ -927,7 +927,7 @@ describe('remembered answers', () => {
     ]);
   });
 
-  test('a source check asks only for the sources that it has no answer for', async () => {
+  test('a source check asks only for the sources that it has no answer for, and a recheck gets qui\'s current list', async () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake, pages: pages({ instances: async () => [{ id: '3', name: 'nas' }] }) });
 
@@ -935,8 +935,6 @@ describe('remembered answers', () => {
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1', 'album.test:2'] });
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], fresh: true });
 
-    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], refresh: true });
-
-    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1', 'sources 3 album.test 1 refresh']);
+    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1 refresh']);
   });
 });

@@ -203,12 +203,12 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'supports-path-autocomplete': ({ instanceId }: { instanceId: string }) => qui.supportsPathAutocomplete(instanceId),
     'list-directories': ({ instanceId, dirPath }: { instanceId: string; dirPath: string }) =>
       qui.listDirectories(instanceId, dirPath),
-    /** `fresh` skips the remembered answers: a recheck must reach qui. */
+    /** `fresh` skips the remembered answers: a recheck must reach qui, and get its current list. */
     'check-hashes': ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }) =>
       exactBadges('hash', hashes, fresh, async (instance, missing) =>
         badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
-    'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
-      exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
+    'check-sources': ({ sources, fresh = false }: { sources: string[]; fresh?: boolean }) =>
+      exactBadges('source', sources, fresh, (instance, missing) => sourcesIn(instance, missing, fresh)),
     'check-release': async ({ name, size, fresh = false }: { name: string; size?: PageSize; fresh?: boolean }): Promise<ReleaseCheck> => {
       const lookup = answers.lookup();
       const key = `name:${size?.bytes ?? ''}:${size?.margin ?? ''}:${name}`;

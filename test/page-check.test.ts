@@ -30,6 +30,7 @@ interface Answers {
   names?: Record<string, ReleaseCheck>;
   fileLists?: Record<string, string>;
   sources?: Record<string, PageBadge>;
+  quiCopy?: Record<string, PageBadge>;
   failBackground?: string;
   held?: Promise<void>;
   namesHeld?: Promise<void>;
@@ -80,10 +81,14 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
       }
       case 'check-release':
         return answers.names?.[request.name as string] ?? nothing;
-      case 'check-sources':
-        return Object.fromEntries((request.sources as string[])
-          .filter((source) => answers.sources?.[source])
-          .map((source) => [source, answers.sources![source]]));
+      case 'check-sources': {
+        const list = answers.quiCopy ?? answers.sources;
+        const found = Object.fromEntries((request.sources as string[])
+          .filter((source) => list?.[source])
+          .map((source) => [source, list![source]]));
+        if (answers.quiCopy && request.fresh) Object.assign(answers.quiCopy, answers.sources);
+        return found;
+      }
       default:
         return undefined;
     }
@@ -869,8 +874,8 @@ describe('a numbered list without magnets', () => {
     await page.settled();
     expect(page.badges()).toMatchObject([{ row: '203', label: 'You have this torrent', tone: 'pending' }]);
     expect(page.sent.filter((r) => r.type === 'check-sources')).toEqual([
-      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
-      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true },
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true },
     ]);
 
     sources['list.test:203'] = have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE');
@@ -880,6 +885,27 @@ describe('a numbered list without magnets', () => {
     expect(page.sent.at(-1)).toEqual({ type: 'check-sources', sources: ['list.test:203'], fresh: true });
     page.ticks[0]!();
     expect(page.ticks).toEqual([]);
+  });
+
+  test('a row added from the page turns blue once its download finishes, also when nothing else makes qui refresh its copy', async () => {
+    const sources: Record<string, PageBadge> = {};
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { sources, quiCopy: {} });
+    await page.check.ready;
+    await page.settled();
+    const tick = async () => {
+      page.ticks[0]?.();
+      await page.settled();
+    };
+
+    page.check.recheckLink('https://list.test/torrents/download/203');
+    await page.settled();
+    sources['list.test:203'] = { kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'beef', torrentName: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', ready: false };
+    for (let i = 0; i < 3; i++) await tick();
+    expect(page.badges()).toMatchObject([{ row: '203', tone: 'pending' }]);
+
+    sources['list.test:203'] = have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE');
+    for (let i = 0; i < 2; i++) await tick();
+    expect(page.badges()).toMatchObject([{ row: '203', tone: 'have' }]);
   });
 
   test('a refused name check shows in the summary of the page', async () => {

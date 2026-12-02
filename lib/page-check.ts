@@ -66,8 +66,8 @@ interface ReleaseQuery {
 const NAME_CHECKS_AT_ONCE = 6;
 const FILE_LISTS_PER_PAGE = 20;
 const FILE_LIST_GAP_MS = 500;
-const ADDED_RECHECKS = 5;
-const RECHECK_MS = 60_000;
+const ADDED_RECHECKS = 20;
+const RECHECK_MS = 15_000;
 const ADDED_SETTLE_MS = 4_000;
 const BADGE_ATTRIBUTE = 'data-qui-badge';
 const BADGE_TAG = 'qui-badge';
@@ -453,7 +453,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return badges;
   }
 
-  async function checkRows(candidates: Element[], recheck?: 'pending' | 'added'): Promise<{ checked: number; badges: number }> {
+  async function checkRows(candidates: Element[], recheck = false): Promise<{ checked: number; badges: number }> {
     const due: TorrentRow[] = [];
     for (const element of candidates) {
       const row = rows.get(element);
@@ -465,12 +465,12 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     const byHash = exactBadges(due.map((row) => row.magnet?.hash), hashBadges,
       (hashes) => deps.send({ type: 'check-hashes', hashes, ...fresh }));
     const bySource = exactBadges(due.map((row) => row.magnet?.hash ? undefined : row.source), sourceBadges,
-      (sources) => deps.send({ type: 'check-sources', sources, ...fresh, ...(recheck === 'added' && { refresh: true }) }));
+      (sources) => deps.send({ type: 'check-sources', sources, ...fresh }));
     const answerFor = async (row: TorrentRow): Promise<PageBadge> => {
       const hash = row.magnet?.hash;
       const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
       const found = exact ? await exact : NONE;
-      return found.kind !== 'none' ? found : nameAnswer(row, !!recheck);
+      return found.kind !== 'none' ? found : nameAnswer(row, recheck);
     };
     const drawn = await Promise.all(due.map(async (row) => {
       const ticket = ++row.ticket;
@@ -495,13 +495,11 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       return;
     }
     if (document.hidden) return;
-    const added = [...pending].filter((row) => row.addedRechecks > 0);
     for (const row of pending) {
       if (row.addedRechecks > 0) row.addedRechecks--;
       forget(row);
     }
-    void checkRows(added.map((r) => r.element), 'added');
-    void checkRows([...pending].filter((row) => !added.includes(row)).map((r) => r.element), 'pending');
+    void checkRows([...pending].map((r) => r.element), true);
   }
 
   function forget(row: TorrentRow): void {
@@ -794,12 +792,12 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         row.addedRechecks = ADDED_RECHECKS;
         forget(row);
       }
-      void checkRows(matching.map((r) => r.element), 'added');
+      void checkRows(matching.map((r) => r.element), true);
       const stopSettle = every(ADDED_SETTLE_MS, () => {
         stopSettle();
         const waiting = matching.filter((row) => row.addedRechecks > 0);
         for (const row of waiting) forget(row);
-        void checkRows(waiting.map((r) => r.element), 'added');
+        void checkRows(waiting.map((r) => r.element), true);
       });
     },
     pick,
