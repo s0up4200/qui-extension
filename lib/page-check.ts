@@ -210,7 +210,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         found.push(row);
       }
       row.links.push(link);
-      row.urls.add(link.href);
+      if (!torrent.details) row.urls.add(link.href);
       row.magnet ??= torrent.magnet;
       row.fileUrl ??= torrent.fileUrl;
       if (torrent.fileListId) {

@@ -376,6 +376,41 @@ describe('a numbered list without magnets', () => {
   });
 });
 
+describe('a numbered list with no download links', () => {
+  test('names each row from its details link, and a click opens the torrent in qui', async () => {
+    const page = load('numbered-details-only.html', 'https://list.test/users/me/active', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: 8 * GiB },
+    ]);
+    expect(page.badges().map((b) => [b.row, b.after])).toEqual([['301', SHOW]]);
+
+    page.sent.length = 0;
+    page.click('301');
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+  });
+});
+
+describe('the page of one torrent', () => {
+  test('names the torrent from its heading and size label, and puts the badge after the download link', async () => {
+    const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    const summary = await page.check.ready;
+    await page.settled();
+
+    expect(summary).toMatchObject({ rows: 1, badges: 1 });
+    expect(page.sent).toEqual([{ type: 'check-release', name: SHOW, size: Math.round(1.43 * GiB) }]);
+    const host = page.document.querySelector('#download [data-qui-badge]');
+    expect(host?.previousElementSibling?.textContent).toBe('Download');
+  });
+});
+
 describe('a list whose rows show a format line under the page title', () => {
   const DV = 'Some Film 2025 H.265 MKV WEB-DL 2160p Atmos DV AMZN-GRP';
   const REPACK = 'Some Film 2025 REPACK H.264 MKV WEB-DL 1080p AMZN-GRP';

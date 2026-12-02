@@ -23,7 +23,8 @@ function page(url: string, body: string) {
     const found = layout.rowName(document.getElementById(row)!, new Set(), selector);
     return found && { name: found.name, element: found.element?.id };
   };
-  return { layout, link, named };
+  const sized = (row: string) => layout.rowSize(document.getElementById(row)!, undefined);
+  return { layout, link, named, sized };
 }
 
 const LIST = 'https://tracker.test/torrents?page=2';
@@ -49,16 +50,20 @@ describe('torrentLink', () => {
     }
   });
 
+  test('a numbered details link makes a row of its own', () => {
+    const { link } = page(LIST, `<table><tr id="row"><td><a href="https://tracker.test/torrents/123">a</a></td></tr></table>`);
+
+    expect(link('https://tracker.test/torrents/123')).toMatchObject({ row: 'row', anchor: 'a', fileUrl: undefined });
+  });
+
   test('ignores links that are not torrents', () => {
     const { link } = page(LIST, `
-      <a href="https://tracker.test/torrents/123">a</a>
       <a href="https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501">b</a>
       <a href="https://tracker.test/download/">c</a>
       <a href="/torrents.php?action=filelist&amp;id=99">d</a>
       <a href="javascript:void(0)">e</a>`);
 
     for (const href of [
-      'https://tracker.test/torrents/123',
       'https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501',
       'https://tracker.test/download/',
       '/torrents.php?action=filelist&id=99',
@@ -107,6 +112,27 @@ describe('rowName', () => {
     </tr></table>`);
 
     expect(named('row')?.name).toBe('Film A 1975 / Film B 1976 / Film C 1977 1080p BluRay-GRP');
+  });
+});
+
+describe('the page of one torrent', () => {
+  const TORRENT_PAGE = `<h1>Some Film</h1><h1>Some.Film.2025.1080p.WEB-DL.H.264-GRP</h1>
+    <ul><li id="row"><a href="https://tracker.test/torrents/download/7">Download</a></li></ul>
+    <dl><dt>Size</dt><dd>1.5 GiB</dd></dl>`;
+
+  test('takes the release name from the heading and the size from its label', () => {
+    const { named, sized } = page('https://tracker.test/torrents/7', TORRENT_PAGE);
+
+    expect(named('row')).toEqual({ name: 'Some.Film.2025.1080p.WEB-DL.H.264-GRP', element: undefined });
+    expect(sized('row')).toBe(1.5 * 1024 ** 3);
+  });
+
+  test('a page with more than one download link is a list, and its heading names no row', () => {
+    const { named, sized } = page('https://tracker.test/torrents/7',
+      `${TORRENT_PAGE}<ul><li><a href="https://tracker.test/torrents/download/8">Download</a></li></ul>`);
+
+    expect(named('row')).toBeNull();
+    expect(sized('row')).toBeUndefined();
   });
 });
 

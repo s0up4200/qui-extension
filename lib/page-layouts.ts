@@ -6,6 +6,8 @@ export interface FoundLink {
   magnet?: Magnet;
   fileUrl?: string;
   fileListId?: string;
+  // The link opens the torrent's details page; it marks a row with no download link.
+  details?: true;
 }
 
 export interface RowName {
@@ -26,6 +28,8 @@ interface Shape {
   fileListId?(download: URL): string | undefined;
   anchor?(link: Element): Element;
   buildName?(details: URL, shown: string, heading: string): string | null;
+  // A row that links only to the details page still names one torrent.
+  detailsMakeRows?: boolean;
 }
 
 const DETAILS_LINK_BONUS = 2;
@@ -34,6 +38,7 @@ const FORMAT_LINE_TAG = /^(repack|proper|rerip)\d*$/;
 const NAME_CANDIDATES = 'a, [class*="name"], [class*="title"]';
 const STATED_NAME = 'data-releasename';
 const EXACT_SIZE = /^([\d,.\s]+) bytes$/;
+const SIZE_LABEL = /^size:?$/i;
 
 export function textOf(element: Element): string {
   return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -51,6 +56,7 @@ const TORRENT_FILE: Shape = {
 const NUMBERED: Shape = {
   download: (url) => /\/torrents\/download\/\d+\/?$/.test(url.pathname),
   details: (url) => /\/torrents\/\d+\/?$/.test(url.pathname),
+  detailsMakeRows: true,
 };
 
 const ALBUM: Shape = {
@@ -112,6 +118,16 @@ function textOutside(row: Element, skip: Element | undefined): string {
   return parts.join(' ');
 }
 
+function labelledSize(document: Document): number | undefined {
+  for (const label of document.querySelectorAll('dt, th')) {
+    if (!SIZE_LABEL.test(textOf(label))) continue;
+    const value = label.nextElementSibling;
+    const size = value && (value.localName === 'dd' || value.localName === 'td') ? parseSize(textOf(value)) : undefined;
+    if (size) return size;
+  }
+  return undefined;
+}
+
 function folderPath(fileList: ParentNode): Element | null {
   return fileList.querySelector('.filelist_path');
 }
@@ -131,6 +147,31 @@ export function readLayout(document: Document): PageLayout {
   const page = new URL(document.URL);
   const h1 = document.querySelector('h1');
   const heading = h1 ? textOf(h1) : '';
+  let single: { row: Element | null; name: string } | undefined;
+
+  function shapeOf(link: HTMLAnchorElement): { shape: Shape; url: URL; download: boolean } | null {
+    const url = hrefOf(link, page);
+    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
+    const shape = SHAPES.find((s) => s.download(url, page));
+    if (shape) return { shape, url, download: true };
+    const lister = SHAPES.find((s) => s.detailsMakeRows && s.details(url));
+    return lister ? { shape: lister, url, download: false } : null;
+  }
+
+  // A page with one download link is the page of that torrent: its heading names it.
+  function singleTorrent(): { row: Element | null; name: string } {
+    if (!single) {
+      const downloads = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
+        .filter((link) => link.href.startsWith('magnet:') || shapeOf(link)?.download);
+      const best = [...document.querySelectorAll('h1')].map(textOf)
+        .map((name) => ({ name, score: releaseNameScore(name) }))
+        .sort((a, b) => b.score - a.score)[0];
+      single = downloads.length === 1 && best && best.score >= RELEASE_NAME_MIN_SCORE
+        ? { row: downloads[0]!.closest('tr, li') ?? downloads[0]!, name: best.name }
+        : { row: null, name: '' };
+    }
+    return single;
+  }
 
   function guess(row: Element, ownLinks: ReadonlySet<string>): RowName | null {
     let best: (RowName & { score: number }) | null = null;
@@ -162,10 +203,10 @@ export function readLayout(document: Document): PageLayout {
       if (link.href.startsWith('magnet:')) {
         return { row: link.closest('tr, li') ?? link, anchor: link, magnet: parseMagnet(link.href) ?? undefined };
       }
-      const url = hrefOf(link, page);
-      if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
-      const shape = SHAPES.find((s) => s.download(url, page));
-      if (!shape) return null;
+      const found = shapeOf(link);
+      if (!found) return null;
+      const { shape, url, download } = found;
+      if (!download) return { row: link.closest('tr, li') ?? link, anchor: link, details: true };
       const row = link.closest('tr, li') ?? link;
       return {
         row,
@@ -178,7 +219,8 @@ export function readLayout(document: Document): PageLayout {
     rowName(row, ownLinks, selector) {
       const stated = statedName(row);
       if (stated && !selector) return { name: stated, element: guess(row, ownLinks)?.element };
-      const found = selector ? picked(row, selector) : guess(row, ownLinks);
+      const found = (selector ? picked(row, selector) : guess(row, ownLinks))
+        ?? (singleTorrent().row === row ? { name: singleTorrent().name } : null);
       const url = found?.element && hrefOf(found.element, page);
       if (!found || !url) return found;
       for (const shape of SHAPES) {
@@ -189,7 +231,8 @@ export function readLayout(document: Document): PageLayout {
     },
 
     rowSize(row, skip) {
-      return exactSize(row) ?? parseSize(textOutside(row, skip));
+      return exactSize(row) ?? parseSize(textOutside(row, skip))
+        ?? (singleTorrent().row === row ? labelledSize(document) : undefined);
     },
 
     folderOnPage(torrentId) {
