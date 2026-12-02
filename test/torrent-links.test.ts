@@ -1,26 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { linkKind, parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore } from '../lib/torrent-links';
-
-const page = 'https://tracker.test/torrents?page=2';
-
-describe('linkKind', () => {
-  test('names each kind of torrent link', () => {
-    expect(linkKind('magnet:?xt=urn:btih:aa', page)).toBe('magnet');
-    expect(linkKind('https://tracker.test/dl/Some.Show.S01.torrent?passkey=x', page)).toBe('torrent-file');
-    expect(linkKind('https://tracker.test/torrents/download/123', page)).toBe('torrent-file');
-    expect(linkKind('https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501', page)).toBe('torrent-file');
-    expect(linkKind('/torrents.php?action=download&id=99&torrent_pass=x', page)).toBe('gazelle-download');
-  });
-
-  test('ignores other links', () => {
-    expect(linkKind('https://tracker.test/torrents/123', page)).toBeNull();
-    expect(linkKind('/torrents.php?id=99', page)).toBeNull();
-    expect(linkKind('https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501', page)).toBeNull();
-    expect(linkKind('https://tracker.test/download/', page)).toBeNull();
-    expect(linkKind('/torrents.php?action=filelist&id=99', page)).toBeNull();
-    expect(linkKind('javascript:void(0)', page)).toBeNull();
-  });
-});
+import { parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore } from '../lib/torrent-links';
 
 describe('parseMagnet', () => {
   test('reads a hex v1 hash, the name, and the exact size', () => {

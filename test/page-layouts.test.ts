@@ -1,0 +1,123 @@
+import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import { readLayout } from '../lib/page-layouts';
+
+function page(url: string, body: string) {
+  const window = new Window({ url });
+  window.document.write(`<!DOCTYPE html><html><body>${body}</body></html>`);
+  const document = window.document as unknown as Document;
+  const layout = readLayout(document);
+  const link = (href: string) => {
+    const found = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')].find((a) => a.getAttribute('href') === href);
+    if (!found) throw new Error(`no link ${href}`);
+    const torrent = layout.torrentLink(found);
+    return torrent && {
+      row: torrent.row.id,
+      anchor: torrent.anchor.id || torrent.anchor.localName,
+      magnet: torrent.magnet,
+      fileUrl: torrent.fileUrl,
+      fileListId: torrent.fileListId,
+    };
+  };
+  const named = (row: string, selector = '') => {
+    const found = layout.rowName(document.getElementById(row)!, new Set(), selector);
+    return found && { name: found.name, element: found.element.id };
+  };
+  return { layout, link, named };
+}
+
+const LIST = 'https://tracker.test/torrents?page=2';
+
+describe('torrentLink', () => {
+  test('knows each shape of torrent link', () => {
+    const { link } = page(LIST, `<table><tr id="row">
+      <td><a href="magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&amp;dn=Some.Film.2020&amp;xl=10">M</a></td>
+      <td><a href="https://tracker.test/dl/Some.Show.S01.torrent?passkey=x">T</a></td>
+      <td><a href="https://tracker.test/torrents/download/123">D</a></td>
+      <td><a href="https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501">F</a></td>
+    </tr></table>`);
+
+    expect(link('magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some.Film.2020&xl=10')).toMatchObject({
+      row: 'row', magnet: { hash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a', name: 'Some.Film.2020', size: 10 },
+    });
+    for (const href of [
+      'https://tracker.test/dl/Some.Show.S01.torrent?passkey=x',
+      'https://tracker.test/torrents/download/123',
+      'https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501',
+    ]) {
+      expect(link(href)).toMatchObject({ row: 'row', fileUrl: href, fileListId: undefined });
+    }
+  });
+
+  test('ignores links that are not torrents', () => {
+    const { link } = page(LIST, `
+      <a href="https://tracker.test/torrents/123">a</a>
+      <a href="https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501">b</a>
+      <a href="https://tracker.test/download/">c</a>
+      <a href="/torrents.php?action=filelist&amp;id=99">d</a>
+      <a href="javascript:void(0)">e</a>`);
+
+    for (const href of [
+      'https://tracker.test/torrents/123',
+      'https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501',
+      'https://tracker.test/download/',
+      '/torrents.php?action=filelist&id=99',
+      'javascript:void(0)',
+    ]) {
+      expect(link(href)).toBeNull();
+    }
+  });
+
+  test('an album download names its file list and puts the badge after its link group', () => {
+    const body = `<table><tr id="row"><td><span id="group">[ <a href="torrents.php?action=download&amp;id=99&amp;torrent_pass=x">DL</a> ]</span></td></tr></table>`;
+    const album = page('https://album.test/torrents.php?id=5', body);
+
+    expect(album.link('torrents.php?action=download&id=99&torrent_pass=x')).toMatchObject({
+      row: 'row', anchor: 'group', fileListId: '99',
+    });
+    expect(page('https://album.test/torrents.php?searchstr=x', body).link('torrents.php?action=download&id=99&torrent_pass=x'))
+      .toBeNull();
+  });
+});
+
+describe('rowName', () => {
+  const FORMAT_ROW = `<h1><a href="/title/1">Some Film</a> <a href="/year">2025</a></h1>
+    <table><tr id="row">
+      <td><a id="name" href="https://format.test/torrents/some-film-2025-proper-1080p-web-dl-h264-grp.7"> H.264 / MKV / WEB-DL / 1080p / GRP </a></td>
+      <td><a href="https://format.test/download/some-film-2025-proper-1080p-web-dl-h264-grp.7">DL</a></td>
+    </tr></table>`;
+
+  test('builds a name from the heading, the tags in the address, and a format line', () => {
+    const { named } = page('https://format.test/library/title/1', FORMAT_ROW);
+
+    expect(named('row')).toEqual({ name: 'Some Film 2025 PROPER H.264 MKV WEB-DL 1080p-GRP', element: 'name' });
+    expect(named('row', '#name')).toEqual({ name: 'Some Film 2025 PROPER H.264 MKV WEB-DL 1080p-GRP', element: 'name' });
+  });
+
+  test('keeps a short line under a format-line address as it is', () => {
+    const { named } = page('https://format.test/library/title/1', FORMAT_ROW.replace(' H.264 / MKV / WEB-DL / 1080p / GRP ', 'Extras / GRP'));
+
+    expect(named('row')?.name ?? null).not.toContain('Some Film');
+  });
+
+  test('keeps a slash-separated name that is not a format line', () => {
+    const { named } = page(LIST, `<h1>Torrents</h1><table><tr id="row">
+      <td><a href="https://tracker.test/torrents/9">Film A 1975 / Film B 1976 / Film C 1977 1080p BluRay-GRP</a></td>
+      <td><a href="https://tracker.test/torrents/download/9">DL</a></td>
+    </tr></table>`);
+
+    expect(named('row')?.name).toBe('Film A 1975 / Film B 1976 / Film C 1977 1080p BluRay-GRP');
+  });
+});
+
+describe('folderOnPage', () => {
+  test('reads a file list already on the page, and leaves the rest to a fetch', () => {
+    const { layout } = page('https://album.test/torrents.php?id=5', `
+      <div id="files_1"><div class="filelist_path">/Artist - Album (2026) [FLAC]/</div></div>
+      <div id="files_2"></div>`);
+
+    expect(layout.folderOnPage('1')).toBe('Artist - Album (2026) [FLAC]');
+    expect(layout.folderOnPage('2')).toBeUndefined();
+    expect(layout.folderOnPage('3')).toBeUndefined();
+  });
+});

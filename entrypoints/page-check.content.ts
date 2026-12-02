@@ -1,7 +1,8 @@
 import { browser } from 'wxt/browser';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { sendToBackground } from '@/lib/messaging';
-import { fileListAddress, startPageCheck, type PageSummary } from '@/lib/page-check';
+import { startPageCheck, type PageSummary } from '@/lib/page-check';
+import { fileListAddress } from '@/lib/page-layouts';
 import { lastPick, siteOf, siteSettings } from '@/lib/page-check-sites';
 import { errorMessage } from '@/lib/requests';
 

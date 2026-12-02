@@ -1,6 +1,7 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, RequestResult } from './requests';
-import { linkKind, parseMagnet, parseSize, RELEASE_NAME_MIN_SCORE, releaseNameScore, type Magnet } from './torrent-links';
+import { folderName, readLayout } from './page-layouts';
+import { parseSize, type Magnet } from './torrent-links';
 
 type PageRequest = 'check-hashes' | 'check-release' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
 
@@ -44,7 +45,7 @@ interface TorrentRow {
   urls: Set<string>;
   magnet?: Magnet;
   fileUrl?: string;
-  gazelleId?: string;
+  fileListId?: string;
   anchor: Element;
   releaseKey?: string;
   ticket: number;
@@ -59,76 +60,8 @@ interface ReleaseQuery {
 const NAME_CHECKS_AT_ONCE = 6;
 const FILE_LISTS_AT_ONCE = 2;
 const ADDED_RECHECKS = 5;
-const DETAILS_LINK_BONUS = 2;
 const RECHECK_MS = 60_000;
 const BADGE_ATTRIBUTE = 'data-qui-badge';
-
-function isGazelleAlbumPage(url: URL): boolean {
-  return url.pathname.endsWith('/torrents.php') && url.searchParams.has('id') && !url.searchParams.has('action');
-}
-
-function linkPath(element: Element): URL | null {
-  const href = element.getAttribute('href');
-  if (!href || element.localName !== 'a') return null;
-  try {
-    return new URL(href, 'https://page.invalid/');
-  } catch {
-    return null;
-  }
-}
-
-const SLUG_DETAILS_PATH = /^\/torrents\/[a-z0-9-]+\.\d+\/?$/;
-
-function isDetailsLink(element: Element): boolean {
-  const url = linkPath(element);
-  return !!url && (/\/torrents\/\d+\/?$/.test(url.pathname)
-    || SLUG_DETAILS_PATH.test(url.pathname)
-    || /\/details\.php$/.test(url.pathname)
-    || isGazelleAlbumPage(url));
-}
-
-const FORMAT_LINE_PARTS = 3;
-const SLUG_TAG = /^(repack|proper|rerip)\d*$/;
-
-function nameFromFormatLine(element: Element, formatLine: string, pageTitle: string): string | null {
-  const url = linkPath(element);
-  const parts = formatLine.split(' / ').map((part) => part.trim());
-  if (!url || !SLUG_DETAILS_PATH.test(url.pathname) || !pageTitle || parts.length < FORMAT_LINE_PARTS) return null;
-  if (parts.some((part) => !part)) return null;
-  const group = parts.pop()!;
-  const slug = url.pathname.split('/')[2]!.replace(/\.\d+$/, '').split('-');
-  const tags = slug.filter((word) => SLUG_TAG.test(word)).map((word) => word.toUpperCase());
-  return [pageTitle, ...tags, ...parts].join(' ') + `-${group}`;
-}
-
-function textOf(element: Element): string {
-  return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
-}
-
-function guessName(row: TorrentRow): { name: string; element: Element } | null {
-  let best: { name: string; element: Element; score: number } | null = null;
-  for (const element of row.element.querySelectorAll('a, [class*="name"], [class*="title"]')) {
-    if (row.urls.has((element as HTMLAnchorElement).href)) continue;
-    const bonus = isDetailsLink(element) ? DETAILS_LINK_BONUS : 0;
-    for (const name of [textOf(element), element.getAttribute('title')?.trim() ?? '']) {
-      const score = releaseNameScore(name) + bonus;
-      if (score >= RELEASE_NAME_MIN_SCORE && (!best || score > best.score)) best = { name, element, score };
-    }
-  }
-  return best;
-}
-
-function nameElement(row: TorrentRow, selector: string): { name: string; element: Element } | null {
-  if (!selector) return guessName(row);
-  let element: Element | null;
-  try {
-    element = row.element.querySelector(selector);
-  } catch {
-    return null;
-  }
-  const name = element ? textOf(element) || element.getAttribute('title')?.trim() || '' : '';
-  return element && name ? { name, element } : null;
-}
 
 function sizeText(row: Element, skip: Element | undefined): string {
   const parts: string[] = [];
@@ -235,20 +168,11 @@ function limiter(size: number): <T>(job: () => Promise<T>) => Promise<T> {
   };
 }
 
-export function fileListAddress(pageUrl: string, torrentId: string): string {
-  const url = new URL('torrents.php', pageUrl);
-  url.search = new URLSearchParams({ action: 'filelist', id: torrentId }).toString();
-  return url.href;
-}
-
 export function startPageCheck(deps: PageCheckDeps): PageCheck {
   const { document } = deps;
   const view = document.defaultView!;
-  const pageUrl = new URL(document.URL);
-  const albumPage = isGazelleAlbumPage(pageUrl);
+  const layout = readLayout(document);
   let nameSelector = deps.nameSelector;
-  const heading = document.querySelector('h1');
-  const pageTitle = heading ? textOf(heading) : '';
 
   const rows = new Map<Element, TorrentRow>();
   const seenLinks = new WeakSet<Element>();
@@ -264,17 +188,12 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   let firstError: unknown = null;
   let stopped = false;
 
-  function folderName(fileList: ParentNode): string | null {
-    const path = fileList.querySelector('.filelist_path');
-    return path ? textOf(path).replace(/^\/+|\/+$/g, '') || null : null;
-  }
-
   function fileListName(torrentId: string): Promise<string | null> {
     let name = fileListNames.get(torrentId);
     if (!name) {
-      const onPage = document.getElementById(`files_${torrentId}`);
-      name = onPage?.querySelector('.filelist_path')
-        ? Promise.resolve(folderName(onPage))
+      const onPage = layout.folderOnPage(torrentId);
+      name = onPage !== undefined
+        ? Promise.resolve(onPage)
         : fileListSlot(() => deps.fetchFileList(torrentId))
           .then(async (response) => {
             if (!response.ok) return null;
@@ -293,25 +212,21 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (seenLinks.has(link)) continue;
       seenLinks.add(link);
-      const kind = linkKind(link.href, pageUrl.href);
-      if (!kind || (kind === 'gazelle-download' && !albumPage)) continue;
-      const element = link.closest('tr, li') ?? link;
-      let row = rows.get(element);
+      const torrent = layout.torrentLink(link);
+      if (!torrent) continue;
+      let row = rows.get(torrent.row);
       if (!row) {
-        row = { element, links: [], urls: new Set(), anchor: link, ticket: 0, addedRechecks: 0 };
-        rows.set(element, row);
+        row = { element: torrent.row, links: [], urls: new Set(), anchor: torrent.anchor, ticket: 0, addedRechecks: 0 };
+        rows.set(torrent.row, row);
         found.push(row);
       }
       row.links.push(link);
       row.urls.add(link.href);
-      if (kind === 'magnet') {
-        row.magnet ??= parseMagnet(link.href) ?? undefined;
-      } else {
-        row.fileUrl ??= link.href;
-        if (kind === 'gazelle-download') {
-          row.gazelleId ??= new URL(link.href).searchParams.get('id') ?? undefined;
-          row.anchor = link.closest('span') ?? link;
-        }
+      row.magnet ??= torrent.magnet;
+      row.fileUrl ??= torrent.fileUrl;
+      if (torrent.fileListId) {
+        row.fileListId ??= torrent.fileListId;
+        row.anchor = torrent.anchor;
       }
     }
     if (sweep) {
@@ -365,7 +280,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       button.disabled = true;
     }
     shadow.append(style, button);
-    const named = row.gazelleId ? null : nameElement(row, nameSelector);
+    const named = row.fileListId ? null : layout.rowName(row.element, row.urls, nameSelector);
     const anchor = named?.element ?? row.anchor;
     if (anchor.isConnected && row.element.contains(anchor) && anchor !== row.element) anchor.after(host);
     else row.element.append(host);
@@ -392,14 +307,13 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   async function releaseQuery(row: TorrentRow): Promise<ReleaseQuery | null> {
-    const named = nameElement(row, nameSelector);
+    const named = layout.rowName(row.element, row.urls, nameSelector);
     const size = row.magnet?.size ?? parseSize(sizeText(row.element, named?.element));
-    if (row.gazelleId) {
-      const name = await fileListName(row.gazelleId);
+    if (row.fileListId) {
+      const name = await fileListName(row.fileListId);
       return name ? { name, size } : null;
     }
-    const built = named && nameFromFormatLine(named.element, named.name, pageTitle);
-    const name = row.magnet?.name ?? built ?? named?.name;
+    const name = row.magnet?.name ?? named?.name;
     return name ? { name, size } : null;
   }
 

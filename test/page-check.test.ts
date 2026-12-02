@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Window } from 'happy-dom';
 import type { PageBadge } from '../lib/page-badge';
-import { fileListAddress, nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
+import { nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
+import { fileListAddress } from '../lib/page-layouts';
 import type { ReleaseCheck } from '../lib/requests';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
-const FILE_LIST = /^https:\/\/gazelle\.test\/torrents\.php\?action=filelist&id=\d+$/;
+const FILE_LIST = /^https:\/\/album\.test\/torrents\.php\?action=filelist&id=\d+$/;
 
 function samplePage(name: string): string {
   return readFileSync(new URL(`fixtures/pages/${name}`, import.meta.url), 'utf8');
@@ -144,14 +145,14 @@ const MOVIE = 'That.Movie.2025.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD.7.1-FRAMES
 const UNSEEN = 'Unseen.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP';
 const SHOW_HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a';
 
-describe('a UNIT3D list with magnets', () => {
+describe('a numbered list with magnets', () => {
   const answers: Answers = {
     hashes: { [SHOW_HASH]: have(SHOW_HASH, SHOW) },
     names: { [MOVIE]: release(MOVIE, true) },
   };
 
   test('marks the torrent that qui has by hash and the release that it has by name', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     const summary = await page.check.ready;
     await page.settled();
 
@@ -164,7 +165,7 @@ describe('a UNIT3D list with magnets', () => {
   });
 
   test('sends the hashes in one request, and names with the exact size only for rows without a hash match', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;
     await page.settled();
 
@@ -176,7 +177,7 @@ describe('a UNIT3D list with magnets', () => {
   });
 
   test('a click opens the torrent in qui, or the cross-seed picker for the row\'s .torrent link', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
@@ -186,12 +187,12 @@ describe('a UNIT3D list with magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH },
-      { type: 'open-cross-seed-from-page', linkUrl: 'https://unit3d.test/torrents/download/102', instanceId: '1' },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
     ]);
   });
 
   test('rows that the page shows again are not sent again, and only the new row is checked', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
@@ -213,13 +214,13 @@ describe('a UNIT3D list with magnets', () => {
 
   test('after the user adds a torrent from the page, its row is checked again', async () => {
     const names: Record<string, ReleaseCheck> = { ...answers.names };
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, names });
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names });
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
     names[UNSEEN] = release(UNSEEN, false);
 
-    page.check.recheckLink('https://unit3d.test/torrents/download/103');
+    page.check.recheckLink('https://list.test/torrents/download/103');
     await page.settled();
 
     expect(page.sent).toEqual([
@@ -231,11 +232,11 @@ describe('a UNIT3D list with magnets', () => {
 
   test('a torrent that qui has not synced yet gets its badge on a later check', async () => {
     const hashes: Record<string, PageBadge> = { ...answers.hashes };
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, hashes });
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, hashes });
     await page.check.ready;
     await page.settled();
 
-    page.check.recheckLink('https://unit3d.test/torrents/download/103');
+    page.check.recheckLink('https://list.test/torrents/download/103');
     await page.settled();
     expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
 
@@ -250,11 +251,11 @@ describe('a UNIT3D list with magnets', () => {
 
   test('after the user cross-seeds a release that qui has, the row waits for its exact match', async () => {
     const hashes: Record<string, PageBadge> = { ...answers.hashes };
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, hashes });
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, hashes });
     await page.check.ready;
     await page.settled();
 
-    page.check.recheckLink('https://unit3d.test/torrents/download/102');
+    page.check.recheckLink('https://list.test/torrents/download/102');
     await page.settled();
     expect(page.badges().find((b) => b.row === '102')).toMatchObject({ label: 'qui has this release' });
 
@@ -268,13 +269,13 @@ describe('a UNIT3D list with magnets', () => {
   });
 
   test('says when qui could not answer', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { failBackground: 'Could not reach qui.' });
+    const page = load('numbered-list.html', 'https://list.test/torrents', { failBackground: 'Could not reach qui.' });
     await expect(page.check.ready).rejects.toThrow('Could not reach qui.');
     expect(page.badges()).toEqual([]);
   });
 
   test('stop removes the badges', async () => {
-    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;
     await page.settled();
 
@@ -284,7 +285,7 @@ describe('a UNIT3D list with magnets', () => {
   });
 });
 
-describe('a UNIT3D list without magnets', () => {
+describe('a numbered list without magnets', () => {
   const OTHER = 'Other.Show.S02.720p.HDTV.x264-GRP';
   const BIG = 'Big.Show.S03.1080p.WEB-DL.DDP5.1.H.264-GRP';
   const pack: ReleaseCheck = {
@@ -293,7 +294,7 @@ describe('a UNIT3D list without magnets', () => {
   };
 
   test('reads names from the details links and sizes from the rows', async () => {
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
       names: { [OTHER]: release(OTHER, false), [BIG]: pack },
     });
     await page.check.ready;
@@ -313,7 +314,7 @@ describe('a UNIT3D list without magnets', () => {
 
   test('a grey badge turns green once the download finishes', async () => {
     const names: Record<string, ReleaseCheck> = { [OTHER]: release(OTHER, false) };
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', { names });
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { names });
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
@@ -329,11 +330,11 @@ describe('a UNIT3D list without magnets', () => {
   });
 
   test('after the user adds a release without a magnet, the first badge ends the rechecks', async () => {
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', { names: { [BIG]: pack } });
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { names: { [BIG]: pack } });
     await page.check.ready;
     await page.settled();
 
-    page.check.recheckLink('https://unit3d.test/torrents/download/202');
+    page.check.recheckLink('https://list.test/torrents/download/202');
     await page.settled();
 
     expect(page.badges()).toMatchObject([{ row: '202', label: '8/10 episodes in qui' }]);
@@ -341,7 +342,7 @@ describe('a UNIT3D list without magnets', () => {
   });
 
   test('a refused name check shows in the summary of the page', async () => {
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
       names: { [OTHER]: { badge: { kind: 'none' }, refused: true } },
     });
 
@@ -349,7 +350,7 @@ describe('a UNIT3D list without magnets', () => {
   });
 
   test('a name selector overrides the guessed name', async () => {
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {}, '.torrent-search--list__uploader a');
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
     await page.check.ready;
     await page.settled();
 
@@ -357,7 +358,7 @@ describe('a UNIT3D list without magnets', () => {
   });
 
   test('picking a release name finds the name in every row', async () => {
-    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {}, '.torrent-search--list__uploader a');
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
@@ -380,7 +381,7 @@ describe('a list whose rows show a format line under the page title', () => {
   const REPACK = 'Some Film 2025 REPACK H.264 MKV WEB-DL 1080p AMZN-GRP';
 
   test('builds each name from the page title, the tags in the address, and the format line', async () => {
-    const page = load('slug-title.html', 'https://slug.test/library/title/some-film.77', {
+    const page = load('format-line.html', 'https://format.test/library/title/some-film.77', {
       names: { [DV]: release(DV, true) },
     });
     await page.check.ready;
@@ -395,7 +396,7 @@ describe('a list whose rows show a format line under the page title', () => {
   });
 
   test('a pick of the format line keeps building the name', async () => {
-    const page = load('slug-title.html', 'https://slug.test/library/title/some-film.77', {});
+    const page = load('format-line.html', 'https://format.test/library/title/some-film.77', {});
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
@@ -410,21 +411,21 @@ describe('a list whose rows show a format line under the page title', () => {
   });
 });
 
-describe('a Gazelle album page', () => {
+describe('an album page with file lists', () => {
   const FOLDER = 'Nils Frahm - Room for the Elephant (2026) [WEB FLAC]';
 
   test('names each torrent from its file list, and skips torrents whose file list cannot be read', async () => {
-    const page = load('gazelle-album.html', 'https://gazelle.test/torrents.php?id=55', {
-      fileLists: { 1001: samplePage('gazelle-filelist-1001.html'), 1002: samplePage('gazelle-filelist-1002.html') },
+    const page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html') },
       names: { [FOLDER]: release(FOLDER, true) },
     });
     await page.check.ready;
     await page.settled();
 
     expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
-      'https://gazelle.test/torrents.php?action=filelist&id=1001',
-      'https://gazelle.test/torrents.php?action=filelist&id=1002',
-      'https://gazelle.test/torrents.php?action=filelist&id=1003',
+      'https://album.test/torrents.php?action=filelist&id=1001',
+      'https://album.test/torrents.php?action=filelist&id=1002',
+      'https://album.test/torrents.php?action=filelist&id=1003',
     ]);
     expect(page.sent).toEqual([{ type: 'check-release', name: FOLDER, size: Math.round(412.73 * MiB) }]);
     expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
@@ -432,16 +433,16 @@ describe('a Gazelle album page', () => {
   });
 
   test('reads a file list that is already on the page, and fetches only the others', async () => {
-    const page = load('gazelle-album-inline-files.html', 'https://gazelle.test/torrents.php?id=55', {
-      fileLists: { 1002: samplePage('gazelle-filelist-1002.html') },
+    const page = load('album-inline-files.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1002: samplePage('filelist-1002.html') },
       names: { [FOLDER]: release(FOLDER, true) },
     });
     await page.check.ready;
     await page.settled();
 
     expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
-      'https://gazelle.test/torrents.php?action=filelist&id=1002',
-      'https://gazelle.test/torrents.php?action=filelist&id=1003',
+      'https://album.test/torrents.php?action=filelist&id=1002',
+      'https://album.test/torrents.php?action=filelist&id=1003',
     ]);
     expect(page.sent.map((r) => r.name)).toContain(FOLDER);
     expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
@@ -449,8 +450,8 @@ describe('a Gazelle album page', () => {
   });
 
   test('a badge click opens the picker for the row\'s download link', async () => {
-    const page = load('gazelle-album.html', 'https://gazelle.test/torrents.php?id=55', {
-      fileLists: { 1001: samplePage('gazelle-filelist-1001.html') },
+    const page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html') },
       names: { [FOLDER]: release(FOLDER, true) },
     });
     await page.check.ready;
@@ -461,15 +462,15 @@ describe('a Gazelle album page', () => {
 
     expect(page.sent).toEqual([{
       type: 'open-cross-seed-from-page',
-      linkUrl: 'https://gazelle.test/torrents.php?action=download&id=1001&torrent_pass=0123abcd',
+      linkUrl: 'https://album.test/torrents.php?action=download&id=1001&torrent_pass=0123abcd',
       instanceId: '1',
     }]);
   });
 });
 
-describe('a Gazelle browse page', () => {
+describe('a browse page of albums', () => {
   test('gets no badges and sends no requests', async () => {
-    const page = load('gazelle-browse.html', 'https://gazelle.test/torrents.php?searchstr=nils', {});
+    const page = load('album-browse.html', 'https://album.test/torrents.php?searchstr=nils', {});
     expect(await page.check.ready).toEqual({ rows: 0, checked: 0, badges: 0, refused: false });
     await page.settled();
 
@@ -478,7 +479,7 @@ describe('a Gazelle browse page', () => {
   });
 
   test('a pick has no rows to pick from', async () => {
-    const page = load('gazelle-browse.html', 'https://gazelle.test/torrents.php?searchstr=nils', {});
+    const page = load('album-browse.html', 'https://album.test/torrents.php?searchstr=nils', {});
     await page.check.ready;
 
     expect(await page.check.pick()).toEqual({ ok: false, reason: 'no-rows' });
@@ -488,8 +489,8 @@ describe('a Gazelle browse page', () => {
 
 describe('nameSelectorFor', () => {
   test('finds no selector for an element outside the row', () => {
-    const window = new Window({ url: 'https://unit3d.test/torrents' });
-    window.document.write(samplePage('unit3d-list.html'));
+    const window = new Window({ url: 'https://list.test/torrents' });
+    window.document.write(samplePage('numbered-list.html'));
     const document = window.document as unknown as Document;
     const rows = [...document.querySelectorAll('tbody tr')];
 
