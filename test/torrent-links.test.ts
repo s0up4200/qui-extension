@@ -8,12 +8,15 @@ describe('linkKind', () => {
     expect(linkKind('magnet:?xt=urn:btih:aa', page)).toBe('magnet');
     expect(linkKind('https://tracker.test/dl/Some.Show.S01.torrent?passkey=x', page)).toBe('torrent-file');
     expect(linkKind('https://tracker.test/torrents/download/123', page)).toBe('torrent-file');
+    expect(linkKind('https://tracker.test/download/some-film-2025-1080p-web-dl-grp.501', page)).toBe('torrent-file');
     expect(linkKind('/torrents.php?action=download&id=99&torrent_pass=x', page)).toBe('gazelle-download');
   });
 
   test('ignores other links', () => {
     expect(linkKind('https://tracker.test/torrents/123', page)).toBeNull();
     expect(linkKind('/torrents.php?id=99', page)).toBeNull();
+    expect(linkKind('https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501', page)).toBeNull();
+    expect(linkKind('https://tracker.test/download/', page)).toBeNull();
     expect(linkKind('/torrents.php?action=filelist&id=99', page)).toBeNull();
     expect(linkKind('javascript:void(0)', page)).toBeNull();
   });

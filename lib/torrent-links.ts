@@ -10,6 +10,7 @@ export function linkKind(href: string, pageUrl: string): LinkKind | null {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (url.pathname.endsWith('.torrent') || /\/torrents\/download\/\d+\/?$/.test(url.pathname)) return 'torrent-file';
+  if (/^\/download\/[a-z0-9-]+\.\d+\/?$/.test(url.pathname)) return 'torrent-file';
   if (url.pathname.endsWith('/torrents.php') && url.searchParams.get('action') === 'download' && url.searchParams.get('id')) {
     return 'gazelle-download';
   }

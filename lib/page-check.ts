@@ -67,17 +67,38 @@ function isGazelleAlbumPage(url: URL): boolean {
   return url.pathname.endsWith('/torrents.php') && url.searchParams.has('id') && !url.searchParams.has('action');
 }
 
-function isDetailsLink(element: Element): boolean {
+function linkPath(element: Element): URL | null {
   const href = element.getAttribute('href');
-  if (!href || element.localName !== 'a') return false;
+  if (!href || element.localName !== 'a') return null;
   try {
-    const url = new URL(href, 'https://page.invalid/');
-    return /\/torrents\/\d+\/?$/.test(url.pathname)
-      || /\/details\.php$/.test(url.pathname)
-      || isGazelleAlbumPage(url);
+    return new URL(href, 'https://page.invalid/');
   } catch {
-    return false;
+    return null;
   }
+}
+
+const SLUG_DETAILS_PATH = /^\/torrents\/[a-z0-9-]+\.\d+\/?$/;
+
+function isDetailsLink(element: Element): boolean {
+  const url = linkPath(element);
+  return !!url && (/\/torrents\/\d+\/?$/.test(url.pathname)
+    || SLUG_DETAILS_PATH.test(url.pathname)
+    || /\/details\.php$/.test(url.pathname)
+    || isGazelleAlbumPage(url));
+}
+
+const FORMAT_LINE_PARTS = 3;
+const SLUG_TAG = /^(repack|proper|rerip)\d*$/;
+
+function nameFromFormatLine(element: Element, formatLine: string, pageTitle: string): string | null {
+  const url = linkPath(element);
+  const parts = formatLine.split(' / ').map((part) => part.trim());
+  if (!url || !SLUG_DETAILS_PATH.test(url.pathname) || !pageTitle || parts.length < FORMAT_LINE_PARTS) return null;
+  if (parts.some((part) => !part)) return null;
+  const group = parts.pop()!;
+  const slug = url.pathname.split('/')[2]!.replace(/\.\d+$/, '').split('-');
+  const tags = slug.filter((word) => SLUG_TAG.test(word)).map((word) => word.toUpperCase());
+  return [pageTitle, ...tags, ...parts].join(' ') + `-${group}`;
 }
 
 function textOf(element: Element): string {
@@ -226,6 +247,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   const pageUrl = new URL(document.URL);
   const albumPage = isGazelleAlbumPage(pageUrl);
   let nameSelector = deps.nameSelector;
+  const heading = document.querySelector('h1');
+  const pageTitle = heading ? textOf(heading) : '';
 
   const rows = new Map<Element, TorrentRow>();
   const seenLinks = new WeakSet<Element>();
@@ -375,7 +398,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       const name = await fileListName(row.gazelleId);
       return name ? { name, size } : null;
     }
-    const name = row.magnet?.name ?? named?.name;
+    const built = named && nameFromFormatLine(named.element, named.name, pageTitle);
+    const name = row.magnet?.name ?? built ?? named?.name;
     return name ? { name, size } : null;
   }
 

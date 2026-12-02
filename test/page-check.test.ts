@@ -375,6 +375,41 @@ describe('a UNIT3D list without magnets', () => {
   });
 });
 
+describe('a list whose rows show a format line under the page title', () => {
+  const DV = 'Some Film 2025 H.265 MKV WEB-DL 2160p Atmos DV AMZN-GRP';
+  const REPACK = 'Some Film 2025 REPACK H.264 MKV WEB-DL 1080p AMZN-GRP';
+
+  test('builds each name from the page title, the tags in the address, and the format line', async () => {
+    const page = load('slug-title.html', 'https://slug.test/library/title/some-film.77', {
+      names: { [DV]: release(DV, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: DV, size: Math.round(25.05 * GiB) },
+      { type: 'check-release', name: REPACK, size: Math.round(9.5 * GiB) },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'resulttorrent501', label: 'qui has this release' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('a pick of the format line keeps building the name', async () => {
+    const page = load('slug-title.html', 'https://slug.test/library/title/some-film.77', {});
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const picked = page.check.pick();
+    page.document.querySelector('#resulttorrent502 .text-compact')!
+      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    expect(await picked).toMatchObject({ ok: true });
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name)).toEqual([DV, REPACK]);
+  });
+});
+
 describe('a Gazelle album page', () => {
   const FOLDER = 'Nils Frahm - Room for the Elephant (2026) [WEB FLAC]';
 
