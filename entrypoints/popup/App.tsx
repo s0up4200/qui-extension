@@ -14,6 +14,7 @@ import {
 import { MISSING_HOST_PERMISSION } from '@/lib/permissions';
 import { connectionState, type ConnectionState } from '@/lib/connection';
 import type { Favorite, CacheData } from '@/lib/storage';
+import { PageSection } from './PageSection';
 
 function openOptions() {
   browser.runtime.openOptionsPage();
@@ -131,6 +132,7 @@ export default function App() {
       <Flex align="center" style={{ padding: '14px 20px 0' }}>
         <Text size="4" weight="bold" style={{ color: 'var(--color-text)' }}>qui</Text>
       </Flex>
+      <PageSection />
       {connection === 'no-access' && (
         <Box style={{ padding: '12px 20px 0' }}>
           <Text size="2" color="red" style={{ lineHeight: 1.5 }}>

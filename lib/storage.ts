@@ -1,6 +1,8 @@
 import { storage } from 'wxt/utils/storage';
 import type { Instance, Category, CrossSeedProposals } from '@/lib/api';
 import type { TorrentFileData } from '@/lib/messaging';
+import type { PageLink } from '@/lib/requests';
+import type { CacheEntries } from '@/lib/answer-cache';
 
 export interface Favorite {
   instanceId: string;
@@ -73,6 +75,7 @@ export interface CrossSeedPending {
   instanceName: string;
   file: TorrentFileData;
   match: CrossSeedProposals;
+  page?: PageLink;
 }
 
 // Session area: the torrent payload never touches disk and dies with the
@@ -90,6 +93,7 @@ export interface OneTimePathPending {
   torrentName: string;
   /** The magnet link, or the bytes of the .torrent file. */
   torrent: string | TorrentFileData;
+  page?: PageLink;
 }
 
 // Session area, as crossSeedPending. ponytail: one pending slot, the newest right-click wins.
@@ -97,3 +101,6 @@ export interface OneTimePathPending {
 export const oneTimePathPending = storage.defineItem<OneTimePathPending | null>('session:oneTimePathPending', {
   fallback: null,
 });
+
+// Session area: memory only, gone when the browser closes, and out of reach of content scripts.
+export const pageMatches = storage.defineItem<CacheEntries | null>('session:pageMatches', { fallback: null });

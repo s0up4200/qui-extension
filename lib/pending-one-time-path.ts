@@ -1,7 +1,7 @@
 import type { addTorrent, addTorrentFile } from './api';
 import type { OneTimePathPending } from './storage';
 import { isFullPath } from './one-time-path';
-import { RequestError } from './requests';
+import { RequestError, type PageLink } from './requests';
 
 export const STALE_WINDOW = 'This window is out of date. Right-click the torrent link again.';
 
@@ -23,7 +23,7 @@ export interface QuiAdd {
 export interface PendingOneTimePath {
   prepare(loadSource: () => Promise<OneTimePathSource>): Promise<OneTimePathPending | null>;
   read(pendingId: string): Promise<OneTimePathPending>;
-  apply(pendingId: string, choice: { category: string; savePath: string }): Promise<{ summary: string }>;
+  apply(pendingId: string, choice: { category: string; savePath: string }): Promise<{ summary: string; page?: PageLink }>;
 }
 
 /**
@@ -86,7 +86,7 @@ export function createPendingOneTimePath(store: PendingStore, qui: QuiAdd): Pend
       await serial(async () => {
         if ((await store.getValue())?.id === pendingId) await store.removeValue();
       });
-      return { summary: `Added to ${pending.instanceName} / ${path}` };
+      return { summary: `Added to ${pending.instanceName} / ${path}`, page: pending.page };
     },
   };
 }

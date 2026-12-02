@@ -1,0 +1,1115 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { Window } from 'happy-dom';
+import type { PageBadge } from '../lib/page-badge';
+import { badgeRoot, nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
+import { fileListAddress } from '../lib/page-layouts';
+import type { NameChecks, ReleaseCheck } from '../lib/requests';
+
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+const FILE_LIST = /^https:\/\/album\.test\/torrents\.php\?action=filelist&id=\d+$/;
+
+function samplePage(name: string): string {
+  return readFileSync(new URL(`fixtures/pages/${name}`, import.meta.url), 'utf8');
+}
+
+const have = (hash: string, torrentName: string): PageBadge => ({
+  kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash, torrentName, ready: true,
+});
+const release = (torrentName: string, ready: boolean): ReleaseCheck => ({
+  badge: { kind: 'has-release', instanceId: '1', instanceName: 'seedbox', hash: 'f00d', torrentName, ready, byNameOnly: false },
+  refused: false,
+});
+const sourceCheck = (...sources: string[]) => ({ type: 'check-sources', sources });
+const nothing: ReleaseCheck = { badge: { kind: 'none' }, refused: false };
+
+interface Answers {
+  hashes?: Record<string, PageBadge>;
+  names?: Record<string, ReleaseCheck>;
+  fileLists?: Record<string, string>;
+  sources?: Record<string, PageBadge>;
+  failBackground?: string;
+  held?: Promise<void>;
+  namesHeld?: Promise<void>;
+  nameChecks?: NameChecks;
+  onFileList?: () => void;
+  fileListsUnreachable?: boolean;
+}
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function load(page: string, url: string, answers: Answers, nameSelector = '') {
+  const window = new Window({ url });
+  window.document.write(page.startsWith('<') ? page : samplePage(page));
+  const document = window.document as unknown as Document;
+  const requests: string[] = [];
+  const sent: { type: string; [key: string]: unknown }[] = [];
+
+  const outside = (async (input: RequestInfo | URL) => {
+    requests.push(`outside the page check: ${String(input)}`);
+    throw new Error('the page check made a request of its own');
+  }) as unknown as typeof fetch;
+  globalThis.fetch = outside;
+  Object.assign(window, { fetch: outside });
+
+  const send = (async (request: { type: string; [key: string]: unknown }) => {
+    requests.push(`background: ${request.type}`);
+    sent.push(request);
+    await answers.held;
+    if (answers.failBackground) throw new Error(answers.failBackground);
+    if (request.type === 'check-release') await answers.namesHeld;
+    switch (request.type) {
+      case 'check-hashes': {
+        const found: Record<string, PageBadge> = {};
+        for (const hash of request.hashes as string[]) {
+          if (answers.hashes?.[hash]) found[hash] = answers.hashes[hash];
+        }
+        return found;
+      }
+      case 'check-release':
+        return answers.names?.[request.name as string] ?? nothing;
+      case 'check-sources':
+        return Object.fromEntries((request.sources as string[])
+          .filter((source) => answers.sources?.[source])
+          .map((source) => [source, answers.sources![source]]));
+      default:
+        return undefined;
+    }
+  }) as PageCheckDeps['send'];
+
+  let waits = 0;
+  const waitsBeforeFileList: number[] = [];
+  const fetchFileList: PageCheckDeps['fetchFileList'] = async (id) => {
+    requests.push(fileListAddress(url, id));
+    waitsBeforeFileList.push(waits);
+    answers.onFileList?.();
+    if (answers.fileListsUnreachable) throw new TypeError('Failed to fetch');
+    const body = answers.fileLists?.[id];
+    return body === undefined ? new Response('error', { status: 500 }) : new Response(body);
+  };
+
+  let batches: Promise<void>[] = [];
+  const ticks: (() => void)[] = [];
+  const check = startPageCheck({
+    document,
+    send,
+    fetchFileList,
+    nameSelector,
+    nameChecks: answers.nameChecks ?? 'allowed',
+    async wait() {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      waits++;
+    },
+    watchNear(onNear) {
+      let queued: Element[] = [];
+      return {
+        observe(row) {
+          queued.push(row);
+          if (queued.length > 1) return;
+          batches.push(Promise.resolve().then(() => {
+            const rows = queued;
+            queued = [];
+            return onNear(rows);
+          }));
+        },
+        stop() {},
+      };
+    },
+    every(_ms, tick) {
+      ticks.push(tick);
+      return () => ticks.splice(ticks.indexOf(tick), 1);
+    },
+  });
+
+  async function settled() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    while (batches.length) {
+      const now = batches;
+      batches = [];
+      await Promise.all(now);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  function badges() {
+    return [...document.querySelectorAll('[data-qui-badge]')].map((host) => {
+      const row = host.closest('tr')!;
+      const button = badgeRoot(host)!.querySelector('button')!;
+      const label = button.getAttribute('aria-label')!;
+      return {
+        row: row.getAttribute('data-torrent-id') ?? row.id,
+        label,
+        title: button.title.replace(`${label}. `, ''),
+        tone: button.className,
+        after: host.previousElementSibling?.textContent?.trim(),
+      };
+    });
+  }
+
+  function button(row: string) {
+    const host = document.querySelector(`tr[data-torrent-id="${row}"] [data-qui-badge], tr#${row} [data-qui-badge]`)!;
+    return badgeRoot(host)!.querySelector('button')!;
+  }
+
+  function click(row: string) {
+    const event = new window.MouseEvent('click', { bubbles: true });
+    Object.defineProperty(event, 'isTrusted', { value: true });
+    button(row).dispatchEvent(event as unknown as Event);
+  }
+
+  return { window, document, check, requests, sent, settled, badges, button, click, ticks, waitsBeforeFileList };
+}
+
+function expectOnlyAllowedRequests(requests: string[]) {
+  for (const request of requests) {
+    expect(request.startsWith('background: ') || FILE_LIST.test(request), `request: ${request}`).toBe(true);
+  }
+}
+
+const SHOW = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+const MOVIE = 'That.Movie.2025.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD.7.1-FRAMESTOR';
+const UNSEEN = 'Unseen.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP';
+const SHOW_HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a';
+
+describe('a numbered list with magnets', () => {
+  const answers: Answers = {
+    hashes: { [SHOW_HASH]: have(SHOW_HASH, SHOW) },
+    names: { [MOVIE]: release(MOVIE, true) },
+  };
+
+  test('marks the torrent that qui has by hash and the release that it has by name', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    const summary = await page.check.ready;
+    await page.settled();
+
+    expect(summary).toEqual({ rows: 3, checked: 3, badges: 2, refused: false });
+    expect(page.badges()).toEqual([
+      { row: '101', label: 'You have this torrent', title: `seedbox: ${SHOW}`, tone: 'have', after: SHOW },
+      { row: '102', label: 'qui has this release', title: `seedbox: ${MOVIE}`, tone: 'ready', after: MOVIE },
+    ]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('sends the hashes in one request, and names with the exact size only for rows without a hash match', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: [SHOW_HASH, '2'.repeat(40), '3'.repeat(40)] },
+      { type: 'check-release', name: MOVIE, size: { bytes: 70000000000, margin: 0 } },
+      { type: 'check-release', name: UNSEEN, size: { bytes: 5000000000, margin: 0 } },
+    ]);
+  });
+
+  test('a click opens the torrent in qui, or the cross-seed picker for the row\'s .torrent link', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('101');
+    page.click('102');
+
+    expect(page.sent).toEqual([
+      { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH, name: SHOW },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+    ]);
+  });
+
+  test('a second click while the first request runs sends nothing, and the badge works again after it', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('102');
+    page.click('102');
+    await page.settled();
+    page.click('102');
+
+    expect(page.sent).toEqual([
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+    ]);
+  });
+
+  test('the page cannot read a badge or click it', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const hosts = [...page.document.querySelectorAll('[data-qui-badge]')];
+    expect(hosts.map((host) => [host.shadowRoot === null, host.getAttribute('data-qui-badge'), host.getAttribute('title')])).toEqual([
+      [true, '', null],
+      [true, '', null],
+    ]);
+    page.button('101').click();
+    page.button('102').click();
+
+    expect(page.sent).toEqual([]);
+  });
+
+  test('a click on a release that is still downloading opens it in qui, since qui cannot cross-seed onto it yet', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) } });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('102');
+
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: MOVIE }]);
+  });
+
+  test('rows that the page shows again are not sent again, and only the new row is checked', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const body = page.document.querySelector('tbody')!;
+    const newRow = body.querySelectorAll('tr')[2]!.outerHTML
+      .replaceAll('103', '104')
+      .replaceAll('3'.repeat(40), '4'.repeat(40))
+      .replaceAll('Unseen.Film', 'Fresh.Film');
+    body.innerHTML = body.innerHTML + newRow;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['4'.repeat(40)] },
+      { type: 'check-release', name: 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP', size: { bytes: 5000000000, margin: 0 } },
+    ]);
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+  });
+
+  test('a row whose links and name change in place is checked again or loses its badge, and a change of its other text asks nothing', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const seeders = page.document.querySelector('tr[data-torrent-id="101"] .torrent-search--list__seeders')!.firstChild as Text;
+    seeders.data = '13';
+    await page.settled();
+    expect(page.sent).toEqual([]);
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+
+    const row = page.document.querySelector('tr[data-torrent-id="102"]')!;
+    const fresh = 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP';
+    row.querySelector('a[href^="magnet:"]')!.setAttribute('href', `magnet:?xt=urn:btih:${'5'.repeat(40)}&dn=${fresh}&xl=5000000000`);
+    (row.querySelector('.torrent-search--list__name')!.firstChild as Text).data = fresh;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['5'.repeat(40)] },
+      { type: 'check-release', name: fresh, size: { bytes: 5000000000, margin: 0 } },
+    ]);
+    expect(page.badges().map((b) => b.row)).toEqual(['101']);
+
+    for (const link of page.document.querySelectorAll('tr[data-torrent-id="101"] a')) link.setAttribute('href', '#');
+    await page.settled();
+    expect(page.badges()).toEqual([]);
+
+    page.sent.length = 0;
+    page.document.querySelector('nav a')!.setAttribute('href', 'https://list.test/torrents/download/105');
+    await page.settled();
+    expect(page.sent[0]).toEqual(sourceCheck('list.test:105'));
+  });
+
+  test('rows in a body that the page puts in place of the old one are checked', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const body = page.document.createElement('body');
+    body.innerHTML = page.document.body.innerHTML.replace(/<qui-badge[^>]*><\/qui-badge>/g, '')
+      .replaceAll('103', '104').replaceAll('3'.repeat(40), '4'.repeat(40));
+    page.document.documentElement.replaceChild(body, page.document.body);
+    await page.settled();
+
+    expect(page.sent).toEqual([{ type: 'check-hashes', hashes: ['4'.repeat(40)] }]);
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+  });
+
+  test('stop ends a pick, and the next click on the page goes through', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+
+    const picked = page.check.pick();
+    page.check.stop();
+    const click = new page.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    page.document.querySelector('nav a')!.dispatchEvent(click as unknown as Event);
+
+    expect(await picked).toEqual({ ok: false, reason: 'cancelled' });
+    expect(click.defaultPrevented).toBe(false);
+  });
+
+  test('after the user adds a torrent from the page, its row is checked again', async () => {
+    const names: Record<string, ReleaseCheck> = { ...answers.names };
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+    names[UNSEEN] = release(UNSEEN, false);
+
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['3'.repeat(40)], fresh: true },
+      { type: 'check-release', name: UNSEEN, size: { bytes: 5000000000, margin: 0 }, fresh: true },
+    ]);
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'qui has this release', tone: 'pending' });
+  });
+
+  test('a torrent that qui has not synced yet gets its badge on a later check', async () => {
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, hashes });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+
+    hashes['3'.repeat(40)] = have('3'.repeat(40), UNSEEN);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'You have this torrent' });
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('when qui refuses name checks, an added torrent that qui has not synced yet still gets its badge on a later check', async () => {
+    const refused: ReleaseCheck = { badge: { kind: 'none' }, refused: true };
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('numbered-list.html', 'https://list.test/torrents', { hashes, names: { [MOVIE]: refused, [UNSEEN]: refused } });
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges().map((b) => b.row)).toEqual(['101']);
+
+    hashes['3'.repeat(40)] = have('3'.repeat(40), UNSEEN);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'You have this torrent' });
+  });
+
+  test('after the user cross-seeds a release that qui has, the row waits for its exact match', async () => {
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, hashes });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://list.test/torrents/download/102');
+    await page.settled();
+    expect(page.badges().find((b) => b.row === '102')).toMatchObject({ label: 'qui has this release' });
+
+    hashes['2'.repeat(40)] = have('2'.repeat(40), MOVIE);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '102')).toMatchObject({ label: 'You have this torrent' });
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('says when qui could not answer', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', { failBackground: 'Could not reach qui.' });
+    await expect(page.check.ready).rejects.toThrow('Could not reach qui.');
+    expect(page.badges()).toEqual([]);
+  });
+
+  function holdAnswers() {
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    return { held, letGo };
+  }
+
+  test('an answer that comes after stop draws no badge and starts no recheck', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) }, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.check.stop();
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges()).toEqual([]);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a check that stops while qui answers by hash sends no name check afterwards', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.check.stop();
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((request) => request.type === 'check-release')).toEqual([]);
+  });
+
+  test('a row that leaves the page while its answer is on the way is not checked again', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) }, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.document.querySelector('tr[data-torrent-id="102"]')!.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges().map((b) => b.row)).toEqual(['101']);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a row that leaves the page while qui answers by hash gets no name check', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    page.document.querySelector('tr[data-torrent-id="102"]')!.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual([UNSEEN]);
+  });
+
+  test('a failed check for a row that left the page does not fail the page check', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { failBackground: 'Could not reach qui.', held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const row of page.document.querySelectorAll('tr[data-torrent-id]')) row.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+
+    expect(await page.check.ready).toMatchObject({ badges: 0 });
+  });
+
+  test('stop ends the wait after an add', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+    expect(page.ticks.length).toBeGreaterThan(0);
+
+    page.check.stop();
+    page.sent.length = 0;
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+
+    expect(page.sent).toEqual([]);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('stop removes the badges', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+
+    page.check.stop();
+
+    expect(page.badges()).toEqual([]);
+  });
+});
+
+describe('a numbered list without magnets', () => {
+  const OTHER = 'Other.Show.S02.720p.HDTV.x264-GRP';
+  const BIG = 'Big.Show.S03.1080p.WEB-DL.DDP5.1.H.264-GRP';
+  const pack: ReleaseCheck = {
+    badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 8, total: 10, belowThreshold: false },
+    refused: false,
+  };
+
+  test('a season pack below the threshold of qui gets an outlined episode count', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [BIG]: { ...pack, badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 5, total: 10, belowThreshold: true } } },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges()).toEqual([{
+      row: '202',
+      label: '5/10 episodes in qui',
+      title: 'nas holds 5 episodes of this season pack, fewer than qui needs to assemble it on its own. Click to pick episodes and assemble it anyway',
+      tone: 'partial',
+      after: BIG,
+    }]);
+  });
+
+  test('reads names from the details links and sizes from the rows', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: release(OTHER, false), [BIG]: pack },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      sourceCheck('list.test:201', 'list.test:202', 'list.test:203'),
+      { type: 'check-release', name: OTHER, size: { bytes: Math.round(9.8 * GiB), margin: Math.floor(0.05 * GiB) } },
+      { type: 'check-release', name: BIG, size: { bytes: 30 * GiB, margin: GiB / 2 } },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: { bytes: 8 * GiB, margin: GiB / 2 } },
+    ]);
+    expect(page.badges()).toEqual([
+      { row: '201', label: 'qui has this release', title: `seedbox: ${OTHER} (still downloading)`, tone: 'pending', after: OTHER },
+      { row: '202', label: '8/10 episodes in qui', title: 'nas holds 8 episodes of this season pack', tone: 'ready', after: BIG },
+    ]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('the badge shows a few characters, and its hover text says the rest', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: release(OTHER, true), [BIG]: pack },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const buttons = [...page.document.querySelectorAll('[data-qui-badge]')].map((host) => badgeRoot(host)!.querySelector('button')!);
+    expect(buttons.map((b) => [b.textContent, b.title])).toEqual([
+      ['qui ✓', `qui has this release. seedbox: ${OTHER}`],
+      ['qui 8/10', '8/10 episodes in qui. nas holds 8 episodes of this season pack'],
+    ]);
+  });
+
+  test('a torrent in qui whose comment names this row is this exact torrent: blue, with no name check', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [BIG]: pack },
+      sources: { 'list.test:201': have('f00d', OTHER) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name ?? r.type)).toEqual(['check-sources', BIG, 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE']);
+    expect(page.badges().map((b) => [b.row, b.label, b.tone, b.after])).toEqual([
+      ['201', 'You have this torrent', 'have', OTHER],
+      ['202', '8/10 episodes in qui', 'ready', BIG],
+    ]);
+    page.sent.length = 0;
+    page.click('201');
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: OTHER }]);
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a grey badge turns green once the download finishes', async () => {
+    const names: Record<string, ReleaseCheck> = { [OTHER]: release(OTHER, false) };
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { names });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+    names[OTHER] = release(OTHER, true);
+
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-sources', sources: ['list.test:201'], fresh: true },
+      { type: 'check-release', name: OTHER, size: { bytes: Math.round(9.8 * GiB), margin: Math.floor(0.05 * GiB) }, fresh: true },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: '201', tone: 'ready' }]);
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('after the user adds a torrent without a magnet, the row waits for its exact match', async () => {
+    const sources: Record<string, PageBadge> = {};
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { names: { [BIG]: pack }, sources });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://list.test/torrents/download/202');
+    await page.settled();
+    expect(page.badges()).toMatchObject([{ row: '202', label: '8/10 episodes in qui' }]);
+
+    sources['list.test:202'] = have('beef', BIG);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges()).toMatchObject([{ row: '202', label: 'You have this torrent' }]);
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('right after an add, the row asks qui for an up-to-date list, shows grey while it downloads, and blue once done', async () => {
+    const sources: Record<string, PageBadge> = {};
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', { sources });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.check.recheckLink('https://list.test/torrents/download/203');
+    await page.settled();
+    expect(page.badges()).toEqual([]);
+
+    sources['list.test:203'] = { kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'beef', torrentName: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', ready: false };
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges()).toMatchObject([{ row: '203', label: 'You have this torrent', tone: 'pending' }]);
+    expect(page.sent.filter((r) => r.type === 'check-sources')).toEqual([
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
+      { type: 'check-sources', sources: ['list.test:203'], fresh: true, refresh: true },
+    ]);
+
+    sources['list.test:203'] = have('beef', 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE');
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges()).toMatchObject([{ row: '203', tone: 'have' }]);
+    expect(page.sent.at(-1)).toEqual({ type: 'check-sources', sources: ['list.test:203'], fresh: true });
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a refused name check shows in the summary of the page', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [OTHER]: { badge: { kind: 'none' }, refused: true } },
+    });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+  });
+
+  test('name checks still waiting their turn are not sent once qui refuses them', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `Show.Number.${i + 1}.S01.1080p.WEB-DL.DDP5.1.H.264-GRP`);
+    const rows = names.map((name, i) => `<tr class="torrent-search--list__row" data-torrent-id="${301 + i}">
+      <td class="torrent-search--list__overview"><div><a class="torrent-search--list__name" href="https://list.test/torrents/${301 + i}">${name}</a></div></td>
+      <td class="torrent-search--list__buttons"><a class="form__standard-icon-button" href="https://list.test/torrents/download/${301 + i}" title="Download">DL</a></td>
+      <td class="torrent-search--list__size"><span>9.8 GiB</span></td>
+    </tr>`).join('');
+    const refused: ReleaseCheck = { badge: { kind: 'none' }, refused: true };
+    const page = load(`<!DOCTYPE html><html><body><table class="data-table torrent-search--list__table"><tbody>${rows}</tbody></table></body></html>`,
+      'https://list.test/torrents', { names: Object.fromEntries(names.map((name) => [name, refused])) });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').length).toBeLessThan(names.length);
+  });
+
+  test('name checks waiting their turn are not sent for rows that left the page', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `Show.Number.${i + 1}.S01.1080p.WEB-DL.DDP5.1.H.264-GRP`);
+    const rows = names.map((name, i) => `<tr class="torrent-search--list__row" data-torrent-id="${301 + i}">
+      <td class="torrent-search--list__overview"><div><a class="torrent-search--list__name" href="https://list.test/torrents/${301 + i}">${name}</a></div></td>
+      <td class="torrent-search--list__buttons"><a class="form__standard-icon-button" href="https://list.test/torrents/download/${301 + i}" title="Download">DL</a></td>
+      <td class="torrent-search--list__size"><span>9.8 GiB</span></td>
+    </tr>`).join('');
+    let letGo = () => {};
+    const namesHeld = new Promise<void>((resolve) => { letGo = resolve; });
+    const page = load(`<!DOCTYPE html><html><body><table class="data-table torrent-search--list__table"><tbody>${rows}</tbody></table></body></html>`,
+      'https://list.test/torrents', { namesHeld });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    const asked = page.sent.filter((r) => r.type === 'check-release').map((r) => r.name);
+    expect(asked.length).toBeLessThan(names.length);
+
+    const left = names.filter((n) => !asked.includes(n))
+      .map((name) => page.document.querySelector(`a[href$="/torrents/${301 + names.indexOf(name)}"]`)!.closest('tr')!);
+    const body = left[0]!.parentElement!;
+    for (const row of left) row.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual(asked);
+
+    body.append(left[0]!);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual([...asked, names[asked.length]]);
+  });
+
+  test('a name selector overrides the guessed name', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual(['bob', 'bob', 'bob']);
+  });
+
+  test('picking a release name finds the name in every row', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const picked = page.check.pick();
+    page.document.querySelector('tr[data-torrent-id="202"] .torrent-search--list__name')!
+      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    expect(await picked).toEqual({
+      ok: true,
+      selector: 'td.torrent-search--list__overview > div > a.torrent-search--list__name',
+    });
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name)).toEqual([OTHER, BIG, 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE']);
+  });
+});
+
+describe('a numbered list with no download links', () => {
+  test('names each row from its details link, and a click opens the torrent in qui', async () => {
+    const page = load('numbered-details-only.html', 'https://list.test/users/me/active', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: SHOW, size: { bytes: Math.round(1.43 * GiB), margin: Math.floor(0.005 * GiB) } },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: { bytes: 8 * GiB, margin: GiB / 2 } },
+    ]);
+    expect(page.badges().map((b) => [b.row, b.after])).toEqual([['301', SHOW]]);
+
+    page.sent.length = 0;
+    page.click('301');
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d', name: SHOW }]);
+  });
+});
+
+describe('a list whose name links are laid out as boxes', () => {
+  test('puts the badge inside the name, after its text, so it stays on the name line', async () => {
+    const page = load('numbered-flex-names.html', 'https://list.test/torrents/similar/1', {
+      sources: { 'list.test:401': have('beef', 'Some.Film.2026.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP') },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const host = page.document.querySelector('[data-qui-badge]')!;
+    expect(host.parentElement?.localName).toBe('a');
+    expect(host.previousSibling?.textContent).toBe('Some.Film.2026.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP');
+  });
+});
+
+describe('a list that floats the spans of its rows', () => {
+  test('puts the badge after the row\'s details link, and the page\'s styles cannot move it', async () => {
+    const page = load('album-top-list.html', 'https://album.test/top10.php', {
+      sources: { 'album.test:7001': have('beef', 'Some.Show.S02E06.1080p.WEB-DL-GRP') },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const host = page.document.querySelector('[data-qui-badge]')!;
+    expect(host.previousElementSibling?.textContent).toBe('S02E06');
+    expect(page.window.getComputedStyle(host as never).float).not.toBe('right');
+    expect(page.window.getComputedStyle(host as never).display).toBe('inline');
+  });
+});
+
+describe('the page of one torrent', () => {
+  test('names the torrent from its heading and size label, and puts the badge after the download link', async () => {
+    const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    const summary = await page.check.ready;
+    await page.settled();
+
+    expect(summary).toMatchObject({ rows: 1, badges: 1 });
+    expect(page.sent).toEqual([
+      sourceCheck('list.test:301'),
+      { type: 'check-release', name: SHOW, size: { bytes: Math.round(1.43 * GiB), margin: Math.floor(0.005 * GiB) } },
+    ]);
+    const host = page.document.querySelector('#download [data-qui-badge]');
+    expect(host?.previousElementSibling?.textContent).toBe('Download');
+  });
+
+  test('keeps its badge when the page rebuilds the download row', async () => {
+    const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const old = page.document.querySelector('#download')!;
+    const rebuilt = page.document.createElement('li');
+    rebuilt.id = 'download';
+    rebuilt.innerHTML = '<a href="https://list.test/torrents/download/301">Download</a>';
+    old.replaceWith(rebuilt);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await page.settled();
+
+    expect(page.document.querySelectorAll('#download [data-qui-badge]')).toHaveLength(1);
+  });
+});
+
+describe('a list whose rows show a format line under the page title', () => {
+  const DV = 'Some Film 2025 H.265 MKV WEB-DL 2160p Atmos DV AMZN-GRP';
+  const REPACK = 'Some Film 2025 REPACK H.264 MKV WEB-DL 1080p AMZN-GRP';
+
+  test('builds each name from the page title, the tags in the address, and the format line', async () => {
+    const page = load('format-line.html', 'https://format.test/library/title/some-film.77', {
+      names: { [DV]: release(DV, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      sourceCheck('format.test:501', 'format.test:502'),
+      { type: 'check-release', name: DV, size: { bytes: Math.round(25.05 * GiB), margin: Math.floor(0.005 * GiB) } },
+      { type: 'check-release', name: REPACK, size: { bytes: Math.round(9.5 * GiB), margin: Math.floor(0.005 * GiB) } },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'resulttorrent501', label: 'qui has this release' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('after the page moves to another title in place, names use the new title', async () => {
+    const page = load('format-line.html', 'https://format.test/library/title/some-film.77', {});
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.window.history.pushState({}, '', '/library/title/other-film.78');
+    page.document.querySelector('h1 a')!.textContent = 'Other Film';
+    const table = page.document.querySelector('table')!;
+    table.innerHTML = table.innerHTML.replace(/<qui-badge[^>]*><\/qui-badge>/g, '').replaceAll('some-film', 'other-film').replaceAll('.50', '.60');
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name ?? r.type)).toEqual([
+      'check-sources',
+      'Other Film 2025 H.265 MKV WEB-DL 2160p Atmos DV AMZN-GRP',
+      'Other Film 2025 REPACK H.264 MKV WEB-DL 1080p AMZN-GRP',
+    ]);
+  });
+
+  test('a pick of the format line keeps building the name', async () => {
+    const page = load('format-line.html', 'https://format.test/library/title/some-film.77', {});
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const picked = page.check.pick();
+    page.document.querySelector('#resulttorrent502 .text-compact')!
+      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    expect(await picked).toMatchObject({ ok: true });
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name)).toEqual([DV, REPACK]);
+  });
+});
+
+describe('a season page whose rows carry magnets', () => {
+  const PACK = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+
+  test('names each torrent from its magnet, with the exact size, and fetches no file list', async () => {
+    const page = load('album-magnets.html', 'https://album.test/torrents.php?id=77', {
+      names: { [PACK]: { badge: { kind: 'episodes', instanceId: '1', instanceName: 'seedbox', held: 3, total: 8, belowThreshold: true }, refused: false } },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['1111111111111111111111111111111111111111', '2222222222222222222222222222222222222222'] },
+      { type: 'check-release', name: PACK, size: { bytes: 25177616361, margin: 0 } },
+      { type: 'check-release', name: 'Some.Show.S01.720p.WEB-DL.DDP5.1.H.264-GRP', size: { bytes: 10598575518, margin: 0 } },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'torrent2001', label: '3/8 episodes in qui', tone: 'partial' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+});
+
+describe('an album page with file lists', () => {
+  const FOLDER = 'Nils Frahm - Room for the Elephant (2026) [WEB FLAC]';
+
+  test('names each torrent from its file list, and skips torrents whose file list cannot be read', async () => {
+    const page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
+      'https://album.test/torrents.php?action=filelist&id=1001',
+      'https://album.test/torrents.php?action=filelist&id=1002',
+      'https://album.test/torrents.php?action=filelist&id=1003',
+    ]);
+    expect(page.sent).toEqual([
+      sourceCheck('album.test:1001', 'album.test:1002', 'album.test:1003'),
+      { type: 'check-release', name: FOLDER, size: { bytes: Math.round(412.73 * MiB), margin: Math.floor(0.005 * MiB) } },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  const fileLists = () => page.requests.filter((r) => FILE_LIST.test(r));
+  let page: ReturnType<typeof load>;
+
+  test('stops fetching file lists after an answer that is not a file list', async () => {
+    const list = samplePage('filelist-1001.html');
+    for (const answers of <Answers[]>[
+      { fileLists: { 1002: list, 1003: list } },
+      { fileLists: { 1001: '<html><body><form action="login.php"></form></body></html>', 1002: list, 1003: list } },
+      { fileLists: { 1001: list, 1002: list, 1003: list }, fileListsUnreachable: true },
+    ]) {
+      page = load('album.html', 'https://album.test/torrents.php?id=55', answers);
+      await page.check.ready;
+      await page.settled();
+
+      expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
+    }
+  });
+
+  test('fetches at most 20 file lists on a page, one at a time, with a pause before each after the first', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => `<tr id="torrent${3001 + i}"><td>
+      <span>[ <a href="torrents.php?action=download&amp;id=${3001 + i}">DL</a> ]</span> &raquo; <a href="#">FLAC / Lossless / WEB</a>
+      </td><td>412.73 MB</td></tr>`).join('');
+    const list = samplePage('filelist-1001.html');
+    page = load(`<!DOCTYPE html><html><body><table>${rows}</table></body></html>`, 'https://album.test/torrents.php?id=55', {
+      fileLists: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [3001 + i, list])),
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(fileLists()).toHaveLength(20);
+    expect(page.waitsBeforeFileList).toEqual(Array.from({ length: 20 }, (_, i) => i));
+  });
+
+  test('fetches no file list when qui refuses name checks or no instance is enabled', async () => {
+    for (const nameChecks of ['refused', 'no-instances'] as const) {
+      page = load('album.html', 'https://album.test/torrents.php?id=55', {
+        fileLists: { 1001: samplePage('filelist-1001.html') },
+        nameChecks,
+      });
+
+      expect(await page.check.ready).toMatchObject({ refused: nameChecks === 'refused' });
+      await page.settled();
+      expect(fileLists()).toEqual([]);
+      expect(page.sent.map((r) => r.type)).toEqual(['check-sources']);
+    }
+  });
+
+  test('a refused name check stops the file lists still waiting', async () => {
+    page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html'), 1003: samplePage('filelist-1001.html') },
+      names: { [FOLDER]: { badge: { kind: 'none' }, refused: true } },
+    });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+    expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
+  });
+
+  test('stop ends the file lists still waiting', async () => {
+    page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html'), 1003: samplePage('filelist-1001.html') },
+      onFileList: () => page.check.stop(),
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
+  });
+
+  test('reads a file list that is already on the page, and fetches only the others', async () => {
+    const page = load('album-inline-files.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1002: samplePage('filelist-1002.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
+      'https://album.test/torrents.php?action=filelist&id=1002',
+      'https://album.test/torrents.php?action=filelist&id=1003',
+    ]);
+    expect(page.sent.map((r) => r.name)).toContain(FOLDER);
+    expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('uses the release name and the byte size that a row states, and fetches no file list', async () => {
+    const STATED = 'Some.Film.1979.1080p.BluRay.x264-GRP';
+    const page = load('album-stated-names.html', 'https://album.test/torrents.php?id=60', {
+      names: { [STATED]: release(STATED, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      sourceCheck('album.test:601', 'album.test:602'),
+      { type: 'check-release', name: STATED, size: { bytes: 9876543210, margin: 0 } },
+      { type: 'check-release', name: 'Some.Film.1979.720p.BluRay.x264-OTHER', size: { bytes: Math.round(4.5 * GiB), margin: Math.floor(0.005 * GiB) } },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'row601', label: 'qui has this release', after: 'x264 / MKV / Blu-ray / 1080p / GRP' }]);
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('a badge click opens the picker for the row\'s download link', async () => {
+    const page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('torrent1001');
+
+    expect(page.sent).toEqual([{
+      type: 'open-cross-seed-from-page',
+      linkUrl: 'https://album.test/torrents.php?action=download&id=1001&torrent_pass=0123abcd',
+      instanceId: '1',
+    }]);
+  });
+});
+
+describe('a list of torrents whose rows show no release name', () => {
+  test('checks each row by its download link alone, with no name check and no file list', async () => {
+    const page = load('album-browse.html', 'https://album.test/torrents.php?searchstr=nils', {
+      sources: { 'album.test:1002': have('beef', 'Nils Frahm - Room for the Elephant (2026) [WEB MP3]') },
+    });
+    expect(await page.check.ready).toEqual({ rows: 2, checked: 2, badges: 1, refused: false });
+    await page.settled();
+
+    expect(page.sent).toEqual([sourceCheck('album.test:1001', 'album.test:1002')]);
+    expect(page.requests).toEqual(['background: check-sources']);
+    expect(page.badges()).toMatchObject([{ label: 'You have this torrent', after: 'MP3 / 320 / WEB' }]);
+  });
+});
+
+describe('a page that moves in place from a list to an album page', () => {
+  test('fetches the file lists of the album page', async () => {
+    const page = load('album-browse.html', 'https://album.test/torrents.php?searchstr=nils', {
+      fileLists: { 1001: samplePage('filelist-1001.html') },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    page.window.history.pushState({}, '', '/torrents.php?id=55');
+    page.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(samplePage('album.html'))![1]!;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))[0]).toBe('https://album.test/torrents.php?action=filelist&id=1001');
+  });
+});
+
+describe('nameSelectorFor', () => {
+  test('finds no selector for an element outside the row', () => {
+    const window = new Window({ url: 'https://list.test/torrents' });
+    window.document.write(samplePage('numbered-list.html'));
+    const document = window.document as unknown as Document;
+    const rows = [...document.querySelectorAll('tbody tr')];
+
+    expect(nameSelectorFor(rows[0]!, document.querySelector('nav a')!, rows)).toBeNull();
+  });
+});

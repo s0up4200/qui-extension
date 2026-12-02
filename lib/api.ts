@@ -205,6 +205,40 @@ export async function getTorrentsByHash(instanceId: string, hashes: string[]): P
   return torrentSummaries(raw);
 }
 
+export interface CommentedTorrent {
+  hash: string;
+  name: string;
+  comment: string;
+  progress: number;
+}
+
+const SITE_HOST = /^[a-z0-9.-]+$/;
+const TORRENT_ID = /^\d{1,15}$/;
+const MATCHES_PER_ID = 4;
+
+export async function findTorrentsBySource(
+  instanceId: string,
+  host: string,
+  ids: string[],
+  { refresh = false }: { refresh?: boolean } = {},
+): Promise<CommentedTorrent[]> {
+  if (!SITE_HOST.test(host) || ids.length === 0 || !ids.every((id) => TORRENT_ID.test(id))) return [];
+  const expr = `Comment contains "${host}" && Comment matches "[^0-9](${ids.join('|')})([^0-9]|$)"`;
+  const client = await getClient();
+  const raw = await client
+    .get(`api/instances/${instanceId}/torrents`, {
+      searchParams: {
+        filters: JSON.stringify({ expr }),
+        limit: ids.length * MATCHES_PER_ID,
+        ...(!refresh && { prefer: 'cached' }),
+      },
+    })
+    .json<{ torrents: { hash: string; name: string; comment?: string; progress?: number }[] | null }>();
+  return (raw.torrents ?? []).map(({ hash, name, comment, progress }) => ({
+    hash: hash.toLowerCase(), name, comment: comment ?? '', progress: progress ?? 0,
+  }));
+}
+
 /**
  * Rank torrents on the instance by file-size overlap with the given .torrent.
  * targetHash, when set, is always included in the proposals, even at zero overlap.
@@ -315,4 +349,51 @@ export async function applyCrossSeed(
     const first = result.results?.[0];
     throw new Error(first?.message || first?.status || 'Cross-seed was not added');
   }
+}
+
+export interface DuplicateTorrent {
+  hash: string;
+  name: string;
+  matched_hashes: string[];
+}
+
+const DUPLICATE_CHECK_LIMIT = 512;
+
+export async function checkDuplicates(instanceId: string, hashes: string[]): Promise<DuplicateTorrent[]> {
+  if (hashes.length === 0) return [];
+  const client = await getClient();
+  const chunks: string[][] = [];
+  for (let i = 0; i < hashes.length; i += DUPLICATE_CHECK_LIMIT) {
+    chunks.push(hashes.slice(i, i + DUPLICATE_CHECK_LIMIT));
+  }
+  const answers = await Promise.all(chunks.map((chunk) => client
+    .post(`api/instances/${instanceId}/torrents/check-duplicates`, { json: { hashes: chunk } })
+    .json<{ duplicates: DuplicateTorrent[] | null }>()));
+  return answers.flatMap((answer) => answer.duplicates ?? []);
+}
+
+export interface ReleaseCheckAnswer {
+  status: number;
+  body: unknown;
+}
+
+const RELEASE_CHECK_ANSWERS = [200, 202, 403, 404];
+
+async function postCheck(path: string, json: object): Promise<ReleaseCheckAnswer> {
+  const client = await getClient();
+  const response = await client.post(path, { json, throwHttpErrors: (status) => !RELEASE_CHECK_ANSWERS.includes(status) });
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  return { status: response.status, body };
+}
+
+export function checkRelease(
+  { name, size, instanceIds }: { name: string; size?: number; instanceIds: string[] },
+): Promise<ReleaseCheckAnswer> {
+  return postCheck('api/cross-seed/webhook/preview', { torrentName: name, size, instanceIds: instanceIds.map(Number) });
 }

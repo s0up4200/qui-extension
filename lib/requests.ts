@@ -3,14 +3,82 @@ import type { RefreshResult } from './cache';
 import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
+import type { AnswerCache } from './answer-cache';
+import type { PickResult } from './page-check';
+import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
+import { commentSources } from './page-layouts';
+import { splitSource, type PageSize } from './torrent-links';
+
+export interface RequestSender {
+  tabId?: number;
+  frameId?: number;
+  url?: string;
+  contentScript?: boolean;
+}
+
+export const CONTENT_SCRIPT_REQUESTS = [
+  'start-page-check',
+  'check-hashes',
+  'check-sources',
+  'check-release',
+  'open-torrent-in-qui',
+  'open-cross-seed-from-page',
+  'save-pick',
+] as const satisfies readonly RequestName[];
+
+export type ContentScriptRequest = (typeof CONTENT_SCRIPT_REQUESTS)[number];
+
+export function requestSender(
+  sender: { tab?: { id?: number }; frameId?: number; url?: string },
+  extensionUrl: string,
+): RequestSender {
+  return {
+    tabId: sender.tab?.id,
+    frameId: sender.frameId,
+    url: sender.url,
+    contentScript: sender.tab !== undefined && !sender.url?.startsWith(extensionUrl),
+  };
+}
+
+export interface PageLink {
+  tabId: number;
+  frameId: number;
+  linkUrl: string;
+}
+
+export interface PageDeps {
+  instances(): Promise<api.Instance[]>;
+  serverUrl(): Promise<string>;
+  openTab(url: string): Promise<void>;
+  openCrossSeed(link: PageLink, instanceId: string): Promise<void>;
+  wantAutomaticSite(site: string): Promise<void>;
+  setAutomaticSite(site: string, on: boolean): Promise<void>;
+  setNameSelector(site: string, nameSelector: string): Promise<void>;
+  removeSite(site: string): Promise<void>;
+  pageAdded(link: PageLink): Promise<void>;
+  nameSelector(pageUrl: string | undefined): Promise<string>;
+  savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
+}
+
+export interface ReleaseCheck {
+  badge: PageBadge;
+  refused: boolean;
+}
+
+export type NameChecks = 'allowed' | 'refused' | 'no-instances';
+
+const NAME_CHECKS_REFUSED = 'name-checks-refused';
+const RELEASE_NAME_MAX = 300;
 
 export interface RequestDeps {
-  qui: Pick<typeof api, 'getInstances' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
+  qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
   crossSeed: PendingCrossSeed;
   oneTimePath: PendingOneTimePath;
   refresh(): Promise<RefreshResult>;
   saveConnection: typeof saveConnection;
   notify(title: string, message: string): void;
+  pages: PageDeps;
+  answers: AnswerCache;
 }
 
 /** `stale`: a newer right-click replaced the torrent of the window. */
@@ -35,9 +103,66 @@ export function errorMessage(err: unknown): string {
  * Every background request: a message from a page that asks the background to do one job.
  * The handler of a request is the only source of its parameters and its result type.
  */
-export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify }: RequestDeps) {
+export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {
+  async function exactBadges(
+    kind: 'hash' | 'source',
+    keys: string[],
+    fresh: boolean,
+    ask: (instance: api.Instance, missing: string[]) => Promise<Map<string, PageBadge>>,
+  ): Promise<Record<string, PageBadge>> {
+    const lookup = answers.lookup();
+    const keyOf = (key: string) => `${kind}:${key}`;
+    const known = fresh ? new Map<string, unknown>() : await lookup.read(keys.map(keyOf));
+    const found: Record<string, PageBadge> = {};
+    for (const key of keys) {
+      const badge = known.get(keyOf(key)) as PageBadge | undefined;
+      if (badge && badge.kind !== 'none') found[key] = badge;
+    }
+    const missing = keys.filter((key) => !known.has(keyOf(key)));
+    if (missing.length === 0) return found;
+    const replies = await Promise.allSettled((await pages.instances()).map((instance) => ask(instance, missing)));
+    const failed = replies.find((a) => a.status === 'rejected');
+    if (failed && replies.every((a) => a.status === 'rejected')) throw failed.reason;
+    for (const reply of replies) {
+      if (reply.status === 'rejected') continue;
+      for (const [key, badge] of reply.value) found[key] ??= badge;
+    }
+    if (lookup.cleared()) return {};
+    if (!failed) await lookup.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
+    return found;
+  }
+
+  async function sourcesIn(instance: api.Instance, sources: string[], refresh: boolean): Promise<Map<string, PageBadge>> {
+    const idsByHost = new Map<string, string[]>();
+    for (const source of sources) {
+      const { host, id } = splitSource(source);
+      idsByHost.set(host, [...idsByHost.get(host) ?? [], id]);
+    }
+    const wanted = new Set(sources);
+    const badges = new Map<string, PageBadge>();
+    for (const [host, ids] of idsByHost) {
+      for (const torrent of await qui.findTorrentsBySource(instance.id, host, ids, { refresh })) {
+        for (const source of commentSources(torrent.comment)) {
+          if (!wanted.has(source) || badges.has(source)) continue;
+          badges.set(source, {
+            kind: 'have-torrent',
+            instanceId: instance.id,
+            instanceName: instance.name,
+            hash: torrent.hash,
+            torrentName: torrent.name,
+            ready: torrent.progress >= 1,
+          });
+        }
+      }
+    }
+    return badges;
+  }
+
   return {
-    'save-connection': (connection: Connection) => saveConnection(connection, refresh),
+    'save-connection': async (connection: Connection) => {
+      await answers.clear();
+      return saveConnection(connection, refresh);
+    },
     'test-connection': () => qui.getInstances(),
     'refresh-cache': () => refresh(),
     'search-torrents': ({ instanceId, query }: { instanceId: string; query: string }) =>
@@ -51,8 +176,10 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       crossSeed.check(pendingId, targetHashes),
     'apply-cross-seed': async ({ pendingId, ...selection }: { pendingId: string } & CrossSeedSelection) => {
       try {
-        const { summary } = await crossSeed.apply(pendingId, selection);
+        const { summary, page } = await crossSeed.apply(pendingId, selection);
+        await answers.clear();
         notify('Cross-seed Added', summary);
+        if (page) await pages.pageAdded(page);
       } catch (err) {
         if (!(err instanceof RequestError && err.kind === 'stale')) notify('Failed to Add Cross-seed', errorMessage(err));
         throw err;
@@ -60,31 +187,91 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     },
     'read-one-time-path': ({ pendingId }: { pendingId: string }) => oneTimePath.read(pendingId),
     'apply-one-time-path': async ({ pendingId, ...choice }: { pendingId: string; category: string; savePath: string }) => {
-      // The window shows each error, so only success gets a notice.
-      const { summary } = await oneTimePath.apply(pendingId, choice);
+      const { summary, page } = await oneTimePath.apply(pendingId, choice);
+      await answers.clear();
       notify('Torrent Added', summary);
+      if (page) await pages.pageAdded(page);
     },
     'supports-path-autocomplete': ({ instanceId }: { instanceId: string }) => qui.supportsPathAutocomplete(instanceId),
     'list-directories': ({ instanceId, dirPath }: { instanceId: string; dirPath: string }) =>
       qui.listDirectories(instanceId, dirPath),
+    /** `fresh` skips the remembered answers: a recheck must reach qui. */
+    'check-hashes': ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }) =>
+      exactBadges('hash', hashes, fresh, async (instance, missing) =>
+        badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
+    'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
+      exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
+    'check-release': async ({ name, size, fresh = false }: { name: string; size?: PageSize; fresh?: boolean }): Promise<ReleaseCheck> => {
+      const lookup = answers.lookup();
+      const key = `name:${size?.bytes ?? ''}:${size?.margin ?? ''}:${name}`;
+      const known = fresh ? undefined : (await lookup.read([key])).get(key) as PageBadge | undefined;
+      if (known) return { badge: known, refused: false };
+      const instances = await pages.instances();
+      if (instances.length === 0 || name.length > RELEASE_NAME_MAX) return { badge: NONE, refused: false };
+      const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
+      if (lookup.cleared()) return { badge: NONE, refused: false };
+      const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
+      await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
+      return check;
+    },
+    'start-page-check': async (_params: object, sender: RequestSender = {}): Promise<{ nameSelector: string; nameChecks: NameChecks }> => {
+      const [nameSelector, instances, known] = await Promise.all([
+        pages.nameSelector(sender.url),
+        pages.instances(),
+        answers.lookup().read([NAME_CHECKS_REFUSED]),
+      ]);
+      const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
+      return { nameSelector, nameChecks };
+    },
+    'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),
+    'open-torrent-in-qui': async ({ instanceId, hash, name }: { instanceId: string; hash: string; name: string }) => {
+      const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);
+      url.searchParams.set('q', name);
+      url.searchParams.set('torrent', hash);
+      try {
+        await pages.openTab(url.href);
+      } catch (err) {
+        notify('Could not open qui', errorMessage(err));
+        throw err;
+      }
+    },
+    'open-cross-seed-from-page': (
+      { linkUrl, instanceId }: { linkUrl: string; instanceId: string },
+      sender: RequestSender = {},
+    ) => {
+      if (sender.tabId === undefined) throw new Error('A badge click must come from a tab');
+      return pages.openCrossSeed({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, instanceId);
+    },
+    'want-automatic-site': ({ site }: { site: string }) => pages.wantAutomaticSite(site),
+    'set-automatic-site': ({ site, on }: { site: string; on: boolean }) => pages.setAutomaticSite(site, on),
+    'set-name-selector': ({ site, nameSelector }: { site: string; nameSelector: string }) =>
+      pages.setNameSelector(site, nameSelector),
+    'remove-site': ({ site }: { site: string }) => pages.removeSite(site),
   };
 }
 
 export type RequestHandlers = ReturnType<typeof createRequestHandlers>;
 export type RequestName = keyof RequestHandlers;
-export type RequestParams<K extends RequestName> = Parameters<RequestHandlers[K]> extends [infer P] ? P : {};
+export type RequestParams<K extends RequestName> = Parameters<RequestHandlers[K]> extends [infer P, ...unknown[]] ? P : {};
 export type RequestResult<K extends RequestName> = Awaited<ReturnType<RequestHandlers[K]>>;
 export type BackgroundRequest<K extends RequestName> = { type: K } & RequestParams<K>;
 
 /** Runs the handler that the message names. Never throws: a failure becomes an error response. */
-export async function handleRequest(handlers: RequestHandlers, message: unknown): Promise<RequestResponse> {
+export async function handleRequest(
+  handlers: RequestHandlers,
+  message: unknown,
+  sender: RequestSender = {},
+): Promise<RequestResponse> {
   const { type, ...params } = (message ?? {}) as { type?: unknown };
   if (typeof type !== 'string' || !Object.hasOwn(handlers, type)) {
     return { success: false, error: { kind: 'other', message: 'Unknown message type' } };
   }
-  const handler = handlers[type as RequestName] as (params: object) => Promise<unknown>;
+  if (sender.contentScript && !(CONTENT_SCRIPT_REQUESTS as readonly string[]).includes(type)) {
+    return { success: false, error: { kind: 'other', message: 'A web page cannot send this request' } };
+  }
+  const handler = handlers[type as RequestName] as (params: object, sender: RequestSender) => Promise<unknown>;
   try {
-    return { success: true, data: await handler(params) };
+    return { success: true, data: await handler(params, sender) };
   } catch (err) {
     const kind = err instanceof RequestError ? err.kind : 'other';
     return { success: false, error: { kind, message: errorMessage(err) } };

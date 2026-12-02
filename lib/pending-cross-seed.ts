@@ -8,11 +8,11 @@ import type {
 } from './api';
 import type { CrossSeedPending } from './storage';
 import { assembleReason } from './cross-seed-targets';
-import { RequestError } from './requests';
+import { RequestError, type PageLink } from './requests';
 
 export const STALE_PICKER = 'This picker is stale. Right-click the torrent link again.';
 
-export type CrossSeedSource = Pick<CrossSeedPending, 'instanceId' | 'instanceName' | 'file'>;
+export type CrossSeedSource = Pick<CrossSeedPending, 'instanceId' | 'instanceName' | 'file' | 'page'>;
 
 export type CrossSeedSelection = {
   targetHashes: string[];
@@ -38,7 +38,7 @@ export interface PendingCrossSeed {
   read(pendingId: string): Promise<CrossSeedPending>;
   pin(pendingId: string, targetHash: string): Promise<CrossSeedProposals>;
   check(pendingId: string, targetHashes: string[]): Promise<AssembleResult>;
-  apply(pendingId: string, selection: CrossSeedSelection): Promise<{ summary: string }>;
+  apply(pendingId: string, selection: CrossSeedSelection): Promise<{ summary: string; page?: PageLink }>;
 }
 
 /**
@@ -132,7 +132,7 @@ export function createPendingCrossSeed(store: PendingStore, qui: QuiCrossSeed): 
       await serial(async () => {
         if ((await store.getValue())?.id === pendingId) await store.removeValue();
       });
-      return { summary };
+      return { summary, page: pending.page };
     },
   };
 }
