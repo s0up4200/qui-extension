@@ -575,6 +575,27 @@ describe('a list whose rows show a format line under the page title', () => {
   });
 });
 
+describe('a season page whose rows carry magnets', () => {
+  const PACK = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+
+  test('names each torrent from its magnet, with the exact size, and fetches no file list', async () => {
+    const page = load('album-magnets.html', 'https://album.test/torrents.php?id=77', {
+      names: { [PACK]: { badge: { kind: 'episodes', instanceId: '1', instanceName: 'seedbox', held: 3, total: 8, belowThreshold: true }, refused: false } },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([]);
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['1111111111111111111111111111111111111111', '2222222222222222222222222222222222222222'] },
+      { type: 'check-release', name: PACK, size: { bytes: 25177616361, margin: 0 } },
+      { type: 'check-release', name: 'Some.Show.S01.720p.WEB-DL.DDP5.1.H.264-GRP', size: { bytes: 10598575518, margin: 0 } },
+    ]);
+    expect(page.badges()).toMatchObject([{ row: 'torrent2001', label: '3/8 episodes in qui', tone: 'partial' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+});
+
 describe('an album page with file lists', () => {
   const FOLDER = 'Nils Frahm - Room for the Elephant (2026) [WEB FLAC]';
 

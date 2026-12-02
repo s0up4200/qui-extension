@@ -309,11 +309,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   async function releaseQuery(row: TorrentRow): Promise<ReleaseQuery | null> {
     const named = layout.rowName(row.element, row.urls, nameSelector);
     const size = row.magnet?.size ?? layout.rowSize(row.element, named?.element);
-    if (row.fileListId) {
-      const name = await fileListName(row.fileListId);
-      return name ? { name, size } : null;
-    }
-    const name = row.magnet?.name ?? named?.name;
+    const name = row.magnet?.name ?? (row.fileListId ? await fileListName(row.fileListId) : named?.name);
     return name ? { name, size } : null;
   }
 
