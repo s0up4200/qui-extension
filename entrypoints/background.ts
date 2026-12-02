@@ -25,6 +25,7 @@ import {
   pageCheckSites,
   sitePattern,
   siteOf,
+  siteSettings,
   updateSite,
   updateSites,
   wantedAutomaticSite,
@@ -254,12 +255,20 @@ async function registerAutomaticSites(): Promise<void> {
   }
 }
 
+async function turnOnSite(site: string): Promise<void> {
+  if ((await siteSettings(site)).automatic) return;
+  await updateSite(site, { automatic: true });
+  const tabs = (await browser.tabs.query({ active: true })).filter((tab) => tab.id !== undefined && siteOf(tab.url) === site);
+  await Promise.allSettled(tabs.map((tab) =>
+    browser.scripting.executeScript({ target: { tabId: tab.id! }, files: [PAGE_CHECK_SCRIPT_FILE] })));
+}
+
 function syncAutomaticSites(trigger: string): void {
   oneSiteChangeAtATime(async () => {
     const wanted = await wantedAutomaticSite.getValue();
     if (wanted && await hasSiteAccess(wanted)) {
       await wantedAutomaticSite.removeValue();
-      await updateSite(wanted, { automatic: true });
+      await turnOnSite(wanted);
     }
     await registerAutomaticSites();
   }).catch((err) => console.error(`Could not update the automatic sites after ${trigger}:`, err));
@@ -294,7 +303,7 @@ const pages: PageDeps = {
       await wantedAutomaticSite.removeValue();
       if (on && !(await hasSiteAccess(site))) throw new Error('The browser did not give access to this site.');
       try {
-        if (on) await updateSite(site, { automatic: true });
+        if (on) await turnOnSite(site);
         else await turnOffSite(site);
       } finally {
         await registerAutomaticSites();
