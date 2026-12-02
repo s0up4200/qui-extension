@@ -830,6 +830,24 @@ describe('the page of one torrent', () => {
     const host = page.document.querySelector('#download [data-qui-badge]');
     expect(host?.previousElementSibling?.textContent).toBe('Download');
   });
+
+  test('keeps its badge when the page rebuilds the download row', async () => {
+    const page = load('numbered-torrent-page.html', 'https://list.test/torrents/301', {
+      names: { [SHOW]: release(SHOW, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    const old = page.document.querySelector('#download')!;
+    const rebuilt = page.document.createElement('li');
+    rebuilt.id = 'download';
+    rebuilt.innerHTML = '<a href="https://list.test/torrents/download/301">Download</a>';
+    old.replaceWith(rebuilt);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await page.settled();
+
+    expect(page.document.querySelectorAll('#download [data-qui-badge]')).toHaveLength(1);
+  });
 });
 
 describe('a list whose rows show a format line under the page title', () => {

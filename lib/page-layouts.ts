@@ -242,7 +242,7 @@ export function readLayout(document: Document): PageLayout {
   // A page with one download link is the page of that torrent: its heading names it.
   function singleTorrent(): { row: Element | null; name: string } {
     const known = current();
-    if (!known.single) {
+    if (!known.single || known.single.row?.isConnected === false) {
       const downloads = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
         .filter((link) => link.href.startsWith('magnet:') || shapeOf(link)?.download);
       const best = [...document.querySelectorAll('h1')].map(textOf)
