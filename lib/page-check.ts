@@ -297,8 +297,9 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
     if (ticket !== row.ticket) return false;
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
-    if (badge.kind !== 'none') row.addedRechecks = 0;
-    if ((badge.kind === 'has-release' && !badge.ready) || (badge.kind === 'none' && row.addedRechecks > 0)) {
+    const showsAdd = row.magnet?.hash ? badge.kind === 'have-torrent' : badge.kind !== 'none';
+    if (showsAdd) row.addedRechecks = 0;
+    if ((badge.kind === 'has-release' && !badge.ready) || row.addedRechecks > 0) {
       pending.add(row);
       stopRechecks ??= deps.every(RECHECK_MS, recheckPending);
     } else {

@@ -248,6 +248,25 @@ describe('a UNIT3D list with magnets', () => {
     expect(page.ticks).toEqual([]);
   });
 
+  test('after the user cross-seeds a release that qui has, the row waits for its exact match', async () => {
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, hashes });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://unit3d.test/torrents/download/102');
+    await page.settled();
+    expect(page.badges().find((b) => b.row === '102')).toMatchObject({ label: 'qui has this release' });
+
+    hashes['2'.repeat(40)] = have('2'.repeat(40), MOVIE);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '102')).toMatchObject({ label: 'You have this torrent' });
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
   test('says when qui could not answer', async () => {
     const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { failBackground: 'Could not reach qui.' });
     await expect(page.check.ready).rejects.toThrow('Could not reach qui.');
@@ -306,6 +325,18 @@ describe('a UNIT3D list without magnets', () => {
     expect(page.sent).toEqual([{ type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) }]);
     expect(page.badges()).toMatchObject([{ row: '201', tone: 'ready' }]);
     page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('after the user adds a release without a magnet, the first badge ends the rechecks', async () => {
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', { names: { [BIG]: pack } });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://unit3d.test/torrents/download/202');
+    await page.settled();
+
+    expect(page.badges()).toMatchObject([{ row: '202', label: '8/10 episodes in qui' }]);
     expect(page.ticks).toEqual([]);
   });
 
