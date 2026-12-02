@@ -29,6 +29,18 @@ bun run submit          # Build and upload to both stores; needs .env.submit
 
 - Update CHANGELOG.md for every commit.
 
+### Rules
+
+When a correction repeats a rule here that nothing enforces, enforce it in the same change.
+
+| Rule | Enforced by |
+|---|---|
+| Code, tests, docs, and commits name page shapes, never trackers or tracker software. | `test/no-tracker-names.test.ts` for tracked files; nothing for commit messages. |
+| A fact about how a tracker page shows torrents goes in `lib/page-layouts.ts`. `rowName` alone orders a row's name sources. | `RowName` type: `page-check.ts` gets a name or a file list id, never the sources; the name-order test in `test/page-layouts.test.ts`. |
+| A page check never downloads a `.torrent` file. | `test/page-check.test.ts`: the page's `fetch` throws, and the request tests list each request. |
+| An answer from qui that arrives after a cache clear, a page check stop, or its row leaving the page changes nothing. | `AnswerCache.lookup()` drops the writes of a lookup from before a clear; `draw` in `page-check.ts` checks the row is current; tests in both. |
+| Pages reach qui only through background requests. | Nothing yet; see ADR 0001. |
+
 ## Architecture
 
 Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Themes**, and **ky** (HTTP client).
