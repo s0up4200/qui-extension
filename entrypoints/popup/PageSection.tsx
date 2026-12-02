@@ -114,6 +114,20 @@ export function PageSection() {
 
   if (tabId === null) return null;
 
+  const noteText = note && <Text size="1" style={{ color: 'var(--color-muted)', lineHeight: 1.5 }}>{note}</Text>;
+
+  if (automatic) {
+    return (
+      <Box style={{ margin: '12px 16px 0', padding: '0 2px' }}>
+        <Flex align="center" justify="between" gap="2">
+          <Text size="1" style={{ color: 'var(--color-muted)' }}>Checked automatically</Text>
+          <Button size="1" variant="ghost" onClick={pickName}>Pick release name</Button>
+        </Flex>
+        {noteText}
+      </Box>
+    );
+  }
+
   return (
     <Box
       style={{
@@ -128,7 +142,7 @@ export function PageSection() {
         <Button size="1" onClick={checkPage} disabled={checking}>
           {checking ? 'Checking…' : 'Check this page'}
         </Button>
-        {note && <Text size="1" style={{ color: 'var(--color-muted)', lineHeight: 1.5 }}>{note}</Text>}
+        {noteText}
         {refused && (
           <Text size="1" style={{ color: 'var(--color-muted)', lineHeight: 1.5 }}>
             Badges for .torrent links need an API key with cross-seed access.{' '}
