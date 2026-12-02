@@ -285,8 +285,12 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return undefined;
   }
 
+  function isCurrent(row: TorrentRow, ticket: number): boolean {
+    return !stopped && ticket === row.ticket && rows.get(row.element) === row;
+  }
+
   function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
-    if (stopped || ticket !== row.ticket || rows.get(row.element) !== row) return false;
+    if (!isCurrent(row, ticket)) return false;
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
     const showsAdd = row.magnet?.hash || row.source ? badge.kind === 'have-torrent' : badge.kind !== 'none';
     if (showsAdd) row.addedRechecks = 0;
@@ -439,6 +443,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         const badge = found.kind !== 'none' ? found : await nameAnswer(row, !!recheck);
         return draw(row, ticket, badge);
       } catch (err) {
+        if (!isCurrent(row, ticket)) return false;
         checked.delete(row.element);
         firstError ??= err;
         return false;

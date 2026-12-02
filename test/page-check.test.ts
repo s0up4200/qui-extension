@@ -59,8 +59,8 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
   const send = (async (request: { type: string; [key: string]: unknown }) => {
     requests.push(`background: ${request.type}`);
     sent.push(request);
-    if (answers.failBackground) throw new Error(answers.failBackground);
     await answers.held;
+    if (answers.failBackground) throw new Error(answers.failBackground);
     if (request.type === 'check-release') await answers.namesHeld;
     switch (request.type) {
       case 'check-hashes': {
@@ -493,6 +493,18 @@ describe('a numbered list with magnets', () => {
     await page.settled();
 
     expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual([UNSEEN]);
+  });
+
+  test('a failed check for a row that left the page does not fail the page check', async () => {
+    const { held, letGo } = holdAnswers();
+    const page = load('numbered-list.html', 'https://list.test/torrents', { failBackground: 'Could not reach qui.', held });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const row of page.document.querySelectorAll('tr[data-torrent-id]')) row.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    letGo();
+
+    expect(await page.check.ready).toMatchObject({ badges: 0 });
   });
 
   test('stop ends the wait after an add', async () => {
