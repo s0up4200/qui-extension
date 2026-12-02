@@ -7,7 +7,10 @@ import { errorMessage, type RequestResult } from '@/lib/requests';
 
 export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: string };
 
-export type PageCheckMessage = { type: 'page-check-added'; url: string } | { type: 'page-check-pick' };
+export type PageCheckMessage =
+  | { type: 'page-check-added'; url: string }
+  | { type: 'page-check-pick' }
+  | { type: 'page-check-targets'; labels: string[] };
 
 export default defineContentScript({
   registration: 'runtime',
@@ -42,6 +45,8 @@ export default defineContentScript({
     const onMessage = (message: PageCheckMessage, _sender: unknown, sendResponse: (response: true) => void) => {
       if (message?.type === 'page-check-added') {
         check.recheckLink(message.url);
+      } else if (message?.type === 'page-check-targets') {
+        check.setClickTargets(message.labels);
       } else if (message?.type === 'page-check-pick') {
         sendResponse(true);
         void check.pick()

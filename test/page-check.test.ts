@@ -35,6 +35,7 @@ interface Answers {
   nameChecks?: NameChecks;
   onFileList?: () => void;
   fileListsUnreachable?: boolean;
+  clickTargets?: string[];
 }
 
 const originalFetch = globalThis.fetch;
@@ -100,6 +101,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     fetchFileList,
     nameSelector,
     nameChecks: answers.nameChecks ?? 'allowed',
+    clickTargets: answers.clickTargets ?? [],
     async wait() {
       await new Promise((resolve) => setTimeout(resolve, 0));
       waits++;
@@ -161,7 +163,34 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     button(row).dispatchEvent(event as unknown as Event);
   }
 
-  return { window, document, check, requests, sent, settled, badges, button, click, ticks, waitsBeforeFileList };
+  function clickLink(href: string, init: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; altKey?: boolean; button?: number } = {}, trusted = true) {
+    const event = new window.MouseEvent('click', { bubbles: true, cancelable: true, composed: true, ...init });
+    if (trusted) Object.defineProperty(event, 'isTrusted', { value: true });
+    document.querySelector(`a[href="${href}"]`)!.dispatchEvent(event as unknown as Event);
+    return event.defaultPrevented;
+  }
+
+  function panel() {
+    const host = document.querySelector('qui-panel[data-qui-badge]');
+    const root = host && badgeRoot(host);
+    return root ? {
+      text: root.querySelector('p')?.textContent,
+      choices: [...root.querySelectorAll('button span')].map((span) => span.textContent),
+      choose(index: number) {
+        const event = new window.MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+        Object.defineProperty(event, 'isTrusted', { value: true });
+        root.querySelectorAll('button')[index]!.dispatchEvent(event as unknown as Event);
+      },
+    } : null;
+  }
+
+  function press(key: string) {
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'isTrusted', { value: true });
+    document.dispatchEvent(event as unknown as Event);
+  }
+
+  return { window, document, check, requests, sent, settled, badges, button, click, clickLink, panel, press, ticks, waitsBeforeFileList };
 }
 
 function expectOnlyAllowedRequests(requests: string[]) {
@@ -532,6 +561,142 @@ describe('a numbered list with magnets', () => {
     page.check.stop();
 
     expect(page.badges()).toEqual([]);
+  });
+});
+
+describe('clicks on a site with click targets', () => {
+  const URL_103 = 'https://list.test/torrents/download/103';
+  const MAGNET_103 = `magnet:?xt=urn:btih:${'3'.repeat(40)}&dn=${UNSEEN}&xl=5000000000`;
+  const answers: Answers = {
+    hashes: { [SHOW_HASH]: have(SHOW_HASH, SHOW) },
+    names: { [MOVIE]: release(MOVIE, true) },
+    clickTargets: ['movies'],
+  };
+
+  async function checkedPage(over: Partial<Answers> = {}) {
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, ...over });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+    return page;
+  }
+
+  test('a plain click on a row\'s download link or magnet adds it to the one target, and the browser does not get it', async () => {
+    const page = await checkedPage();
+
+    expect(page.clickLink(URL_103)).toBe(true);
+    await page.settled();
+    expect(page.clickLink(MAGNET_103)).toBe(true);
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'add-from-page', linkUrl: URL_103, target: 0 },
+      { type: 'add-from-page', linkUrl: MAGNET_103, target: 0 },
+    ]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('a click with a modifier, the middle button, or from the page\'s own scripts goes to the browser', async () => {
+    const page = await checkedPage();
+
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      expect(page.clickLink(URL_103, init)).toBe(false);
+    }
+    expect(page.clickLink(URL_103, {}, false)).toBe(false);
+    await page.settled();
+
+    expect(page.sent).toEqual([]);
+  });
+
+  test('a link that the page check does not know as a download link goes to the browser', async () => {
+    const page = await checkedPage();
+
+    expect(page.clickLink('https://list.test/torrents/103')).toBe(false);
+    expect(page.clickLink('https://list.test/users/bob')).toBe(false);
+    await page.settled();
+
+    expect(page.sent).toEqual([]);
+  });
+
+  test('without click targets, a click goes to the browser, and targets from the background apply at once', async () => {
+    const page = await checkedPage({ clickTargets: [] });
+
+    expect(page.clickLink(URL_103)).toBe(false);
+    page.check.setClickTargets(['tv']);
+    expect(page.clickLink(URL_103)).toBe(true);
+    await page.settled();
+    page.check.setClickTargets([]);
+    expect(page.clickLink(URL_103)).toBe(false);
+
+    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
+  });
+
+  test('a click on a row with a badge does what the badge does, and adds nothing', async () => {
+    const page = await checkedPage();
+
+    expect(page.clickLink('https://list.test/torrents/download/101')).toBe(true);
+    expect(page.clickLink('https://list.test/torrents/download/102')).toBe(true);
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH, name: SHOW },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+    ]);
+  });
+
+  test('with two targets, a chooser at the link picks one by click or by number key, and Escape or a click elsewhere adds nothing', async () => {
+    const page = await checkedPage({ clickTargets: ['movies', 'tv'] });
+
+    page.clickLink(URL_103);
+    await page.settled();
+    expect(page.panel()?.choices).toEqual(['movies', 'tv']);
+    page.press('2');
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    page.panel()!.choose(0);
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    page.press('Escape');
+    await page.settled();
+    page.clickLink(URL_103);
+    await page.settled();
+    page.clickLink('https://list.test/users/bob');
+    await page.settled();
+
+    expect(page.panel()).toBeNull();
+    expect(page.sent).toEqual([
+      { type: 'add-from-page', linkUrl: URL_103, target: 1 },
+      { type: 'add-from-page', linkUrl: URL_103, target: 0 },
+    ]);
+  });
+
+  test('a second click while the first runs adds once', async () => {
+    const page = await checkedPage();
+
+    expect(page.clickLink(URL_103)).toBe(true);
+    expect(page.clickLink(URL_103)).toBe(true);
+    await page.settled();
+
+    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
+  });
+
+  test('a click before the row\'s check answers waits for it, then does what its badge does', async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, held });
+
+    expect(page.clickLink('https://list.test/torrents/download/102')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page.panel()?.text).toBe('Checking with qui…');
+    answer();
+    await page.settled();
+
+    expect(page.panel()).toBeNull();
+    expect(page.sent.filter((r) => !r.type.startsWith('check-'))).toEqual([
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+    ]);
   });
 });
 

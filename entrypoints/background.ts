@@ -19,6 +19,7 @@ import {
 import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } from '@/lib/messaging';
 import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
+import { targetViews, type TargetView } from '@/lib/click-targets';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
   lastPick,
@@ -136,26 +137,19 @@ async function pageAdded(link: PageLink): Promise<void> {
   await browser.tabs.sendMessage(link.tabId, message, { frameId: link.frameId }).catch(() => {});
 }
 
-async function handleAdd(
-  info: Browser.contextMenus.OnClickData,
-  tab: Browser.tabs.Tab | undefined,
-  instanceId: string,
-  instanceName: string,
-  category: string,
-  savePath?: string,
-): Promise<void> {
-  const url = info.linkUrl!;
+async function addLink(url: string, link: PageLink | undefined, instanceId: string, category: string, savePath?: string): Promise<void> {
   const target = savePath ?? category;
   try {
+    const instanceName = await instanceNameOf(instanceId);
     const options: AddTorrentOptions = { ...(await addSettings()), savePath };
     if (url.startsWith('magnet:')) {
       await addTorrent(instanceId, url, category, options);
     } else {
-      await addTorrentFile(instanceId, await fetchTorrentFromTab(clickedLink(info, tab)), category, options);
+      if (!link) throw new Error('No tab context for fetching torrent');
+      await addTorrentFile(instanceId, await fetchTorrentFromTab(link), category, options);
     }
     await answers.clear();
     notify('Torrent Added', `Added to ${instanceName}${target ? ' / ' + target : ''}`);
-    const link = tabLink(info, tab);
     if (link) await pageAdded(link);
   } catch (err) {
     notify('Failed to Add Torrent', errorMessage(err));
@@ -275,8 +269,23 @@ function syncAutomaticSites(trigger: string): void {
   }).catch((err) => console.error(`Could not update the automatic sites after ${trigger}:`, err));
 }
 
+async function siteTargets(site: string | null): Promise<TargetView[]> {
+  if (!site) return [];
+  const settings = await siteSettings(site);
+  if (!settings.automatic) return [];
+  const [cache, enabled] = await Promise.all([cachedData.getValue(), enabledInstances.getValue()]);
+  return targetViews(settings.clickTargets, cache, enabledInstanceList(cache.instances, enabled));
+}
+
+async function pushClickTargets(site: string): Promise<void> {
+  const message: PageCheckMessage = { type: 'page-check-targets', labels: (await siteTargets(site)).map((t) => t.label) };
+  const tabs = await browser.tabs.query({ url: sitePattern(site) });
+  await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
+}
+
 async function turnOffSite(site: string): Promise<void> {
   await updateSite(site, { automatic: false });
+  await pushClickTargets(site);
   if (siteOf((await loadConnection()).url) !== site) {
     await browser.permissions.remove({ origins: [sitePattern(site)] });
   }
@@ -325,6 +334,18 @@ const pages: PageDeps = {
     });
   },
   pageAdded,
+  clickTargets(pageUrl) {
+    return siteTargets(siteOf(pageUrl));
+  },
+  setClickTargets(site, targets) {
+    return oneSiteChangeAtATime(async () => {
+      await updateSite(site, { clickTargets: targets });
+      await pushClickTargets(site);
+    });
+  },
+  addFromPage(link, view) {
+    return addLink(link.linkUrl, link, view.target.instanceId, view.target.category);
+  },
   async nameSelector(pageUrl) {
     const site = siteOf(pageUrl);
     return site ? (await siteSettings(site)).nameSelector : '';
@@ -380,8 +401,7 @@ export default defineBackground(() => {
     } else if (parsed.action === 'other-path') {
       await openOneTimePathWindow(info, tab, parsed.instanceId);
     } else {
-      const instanceName = await instanceNameOf(parsed.instanceId);
-      await handleAdd(info, tab, parsed.instanceId, instanceName, parsed.category, parsed.savePath);
+      await addLink(info.linkUrl, tabLink(info, tab), parsed.instanceId, parsed.category, parsed.savePath);
     }
   });
 

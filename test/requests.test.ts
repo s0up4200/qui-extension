@@ -4,8 +4,9 @@ import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
-import { createRequestHandlers, handleRequest, requestSender, type RequestDeps } from '../lib/requests';
+import { createRequestHandlers, handleRequest, requestSender, type PageLink, type RequestDeps } from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
+import type { TargetView } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
 
 // The connection module keeps its settings in browser storage.
@@ -88,6 +89,9 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     pageAdded: async () => {},
     nameSelector: unused,
     savePick: unused,
+    clickTargets: async () => [],
+    setClickTargets: unused,
+    addFromPage: unused,
     ...over,
   };
 }
@@ -239,6 +243,7 @@ describe('a content script', () => {
       { type: 'save-connection', url: 'https://evil.test', apiKey: 'x', authUsername: '', authPassword: '' },
       { type: 'remove-site', site: 'https://tracker.test' },
       { type: 'list-directories', instanceId: '1', dirPath: '/' },
+      { type: 'set-click-targets', site: 'https://tracker.test', targets: [{ instanceId: '1', category: 'movies' }] },
     ]) {
       expect(await handleRequest(handlers, request, page)).toEqual({
         success: false, error: { kind: 'other', message: 'A web page cannot send this request' },
@@ -247,6 +252,70 @@ describe('a content script', () => {
     expect(await handleRequest(handlers, { type: 'save-pick', result: { ok: false, reason: 'cancelled' } }, page))
       .toEqual({ success: true, data: undefined });
     expect(saved).toEqual([['https://tracker.test/torrents', { ok: false, reason: 'cancelled' }]]);
+  });
+});
+
+describe('page clicks', () => {
+  const movies: TargetView = { target: { instanceId: '1', category: 'movies' }, label: 'seedbox / movies', gone: false };
+  const tv: TargetView = { target: { instanceId: '1', category: 'tv' }, label: 'seedbox / tv', gone: false };
+  const page = { tabId: 4, frameId: 2, url: 'https://tracker.test/torrents', contentScript: true };
+
+  function clicks(targets: TargetView[]) {
+    const added: [PageLink, TargetView][] = [];
+    const asked: (string | undefined)[] = [];
+    const { handlers, notices } = setup({
+      pages: pages({
+        nameSelector: async () => '',
+        clickTargets: async (pageUrl) => {
+          asked.push(pageUrl);
+          return targets;
+        },
+        addFromPage: async (link, target) => {
+          added.push([link, target]);
+        },
+      }),
+    });
+    return { handlers, notices, added, asked };
+  }
+
+  test('a page check starts with the labels of its site\'s click targets', async () => {
+    const { handlers, asked } = clicks([movies, tv]);
+
+    expect(await handleRequest(handlers, { type: 'start-page-check' }, page))
+      .toMatchObject({ success: true, data: { clickTargets: ['seedbox / movies', 'seedbox / tv'] } });
+    expect(asked).toEqual(['https://tracker.test/torrents']);
+  });
+
+  test('a click adds the link of its tab to the target that the page picked', async () => {
+    const { handlers, added } = clicks([movies, tv]);
+
+    const response = await handleRequest(handlers, { type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 1 }, page);
+
+    expect(response).toEqual({ success: true, data: undefined });
+    expect(added).toEqual([[{ tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' }, tv]]);
+  });
+
+  test('a target that is gone adds nothing, and the notice names it', async () => {
+    const { handlers, added, notices } = clicks([{ ...movies, gone: true }]);
+
+    const response = await handleRequest(handlers, { type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 0 }, page);
+
+    expect(response).toMatchObject({ success: false });
+    expect(added).toEqual([]);
+    expect(notices).toEqual([['Failed to Add Torrent', 'seedbox / movies no longer exists. Pick a new target in options.']]);
+  });
+
+  test('a target the site does not have, a link that is not a magnet or a web link, or no tab adds nothing', async () => {
+    const { handlers, added } = clicks([movies]);
+
+    for (const [request, sender] of [
+      [{ type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 1 }, page],
+      [{ type: 'add-from-page', linkUrl: 'javascript:alert(1)', target: 0 }, page],
+      [{ type: 'add-from-page', linkUrl: 'https://tracker.test/dl/7', target: 0 }, { ...page, tabId: undefined }],
+    ] as const) {
+      expect(await handleRequest(handlers, request, sender)).toMatchObject({ success: false });
+    }
+    expect(added).toEqual([]);
   });
 });
 
@@ -704,7 +773,7 @@ describe('remembered answers', () => {
     });
     const start = () => handleRequest(handlers, { type: 'start-page-check' }, { tabId: 1, url: 'https://list.test/torrents?page=2' });
 
-    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed' } });
+    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed', clickTargets: [] } });
     await handleRequest(handlers, { type: 'check-release', name });
     expect(await start()).toMatchObject({ data: { nameChecks: 'refused' } });
     instances = [];

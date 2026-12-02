@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, Flex, Heading, Text, TextField } from '@radix-ui/themes';
 import { sendToBackground } from '@/lib/messaging';
-import { pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
+import { allSiteSettings, pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
+import { ClickTargetPicker } from '@/components/ClickTargetPicker';
 import { errorMessage } from '@/lib/requests';
 
 function isValidSelector(selector: string): boolean {
@@ -74,6 +75,10 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
           </Button>
         </Flex>
       </Flex>
+      <ClickTargetPicker site={site} targets={settings.clickTargets} />
+      {!settings.automatic && settings.clickTargets.length > 0 && (
+        <Text size="1" color="gray">Clicks go to qui only while this site is checked automatically.</Text>
+      )}
       {error && <Text size="1" color="red">{error}</Text>}
     </Flex>
   );
@@ -83,8 +88,10 @@ export function PageChecks() {
   const [sites, setSites] = useState<Record<string, SiteSettings>>({});
 
   useEffect(() => {
-    pageCheckSites.getValue().then(setSites);
-    return pageCheckSites.watch((value) => setSites(value ?? {}));
+    allSiteSettings().then(setSites);
+    return pageCheckSites.watch(() => {
+      allSiteSettings().then(setSites);
+    });
   }, []);
 
   const entries = Object.entries(sites).sort(([a], [b]) => a.localeCompare(b));

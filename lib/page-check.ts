@@ -16,6 +16,7 @@ export interface PageCheckDeps {
   fetchFileList(torrentId: string): Promise<Response>;
   nameSelector: string;
   nameChecks: NameChecks;
+  clickTargets: string[];
   wait(ms: number): Promise<void>;
   watchNear(onNear: (rows: Element[]) => Promise<void>): NearWatcher;
   every(ms: number, tick: () => void): () => void;
@@ -36,6 +37,7 @@ export interface PageCheck {
   ready: Promise<PageSummary>;
   recheckLink(url: string): void;
   pick(): Promise<PickResult>;
+  setClickTargets(labels: string[]): void;
   stop(): void;
 }
 
@@ -50,6 +52,7 @@ interface TorrentRow {
   anchor: Element;
   label?: Element;
   releaseKey?: string;
+  answer?: Promise<PageBadge>;
   ticket: number;
   addedRechecks: number;
 }
@@ -113,6 +116,29 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .pending { background: oklch(0.5 0.01 260); }
 .partial { color: oklch(0.6 0.15 150); box-shadow: inset 0 0 0 1px currentColor; }
 `;
+
+const PANEL_HOST_STYLE = 'all: initial !important; position: absolute !important; z-index: 2147483647 !important;';
+
+const PANEL_STYLE = `
+div {
+  min-width: 120px; padding: 4px; border-radius: 6px; background: #1d1d22; color: #ececf1;
+  font: 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+}
+p { margin: 2px 6px 4px; color: #a0a0ab; font-size: 11px; }
+button {
+  all: unset; display: flex; gap: 8px; box-sizing: border-box; width: 100%; padding: 4px 6px; border-radius: 4px; cursor: pointer;
+}
+button:hover, button:focus-visible { background: oklch(0.55 0.17 260); color: #fff; }
+kbd { font: inherit; color: #8b8b96; min-width: 1ch; }
+button:hover kbd, button:focus-visible kbd { color: inherit; }
+`;
+
+const NOT_ANSWERED = Symbol('not answered');
+
+interface Panel {
+  root: ShadowRoot;
+  close(): void;
+}
 
 interface BadgeView {
   /** The few characters on the badge. */
@@ -197,6 +223,9 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   let nameChecks = deps.nameChecks;
   let firstError: unknown = null;
   let stopped = false;
+  let clickTargets = deps.clickTargets;
+  const clicking = new WeakSet<TorrentRow>();
+  let panel: Panel | null = null;
   const timers = new Set<() => void>();
 
   function every(ms: number, tick: () => void): () => void {
@@ -434,14 +463,18 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       (hashes) => deps.send({ type: 'check-hashes', hashes, ...fresh }));
     const bySource = exactBadges(due.map((row) => row.magnet?.hash ? undefined : row.source), sourceBadges,
       (sources) => deps.send({ type: 'check-sources', sources, ...fresh, ...(recheck === 'added' && { refresh: true }) }));
+    const answerFor = async (row: TorrentRow): Promise<PageBadge> => {
+      const hash = row.magnet?.hash;
+      const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
+      const found = exact ? await exact : NONE;
+      return found.kind !== 'none' ? found : nameAnswer(row, !!recheck);
+    };
     const drawn = await Promise.all(due.map(async (row) => {
       const ticket = ++row.ticket;
+      const answer = answerFor(row);
+      row.answer = answer;
       try {
-        const hash = row.magnet?.hash;
-        const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
-        const found = exact ? await exact : NONE;
-        const badge = found.kind !== 'none' ? found : await nameAnswer(row, !!recheck);
-        return draw(row, ticket, badge);
+        return draw(row, ticket, await answer);
       } catch (err) {
         if (!isCurrent(row, ticket)) return false;
         checked.delete(row.element);
@@ -586,6 +619,146 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     });
   }
 
+  function openPanel(link: Element, onClose: () => void): Panel {
+    panel?.close();
+    const host = document.createElement('qui-panel');
+    host.setAttribute(BADGE_ATTRIBUTE, '');
+    const box = link.getBoundingClientRect();
+    host.style.cssText = `${PANEL_HOST_STYLE} left: ${box.left + view.scrollX}px !important; top: ${box.bottom + view.scrollY + 4}px !important;`;
+    const root = host.attachShadow({ mode: 'closed' });
+    badgeRoots.set(host, root);
+    const style = document.createElement('style');
+    style.textContent = PANEL_STYLE;
+    root.append(style);
+    const shown: Panel = {
+      root,
+      close() {
+        if (panel !== shown) return;
+        panel = null;
+        host.remove();
+        onClose();
+      },
+    };
+    panel = shown;
+    (document.body ?? document.documentElement).append(host);
+    return shown;
+  }
+
+  function showWaiting(link: Element): Panel {
+    const shown = openPanel(link, () => {});
+    const box = document.createElement('div');
+    const text = document.createElement('p');
+    text.textContent = 'Checking with qui…';
+    box.append(text);
+    shown.root.append(box);
+    return shown;
+  }
+
+  function choose(link: Element): Promise<number | null> {
+    return new Promise((resolve) => {
+      let picked: number | null = null;
+      const onKey = (event: KeyboardEvent) => {
+        if (!event.isTrusted) return;
+        const index = Number(event.key) - 1;
+        if (event.key !== 'Escape' && !(Number.isInteger(index) && index >= 0 && index < clickTargets.length)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        pick(event.key === 'Escape' ? null : index);
+      };
+      const onOutside = (event: MouseEvent) => {
+        if (!event.composedPath().includes(shown.root.host)) pick(null);
+      };
+      const shown = openPanel(link, () => {
+        document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('click', onOutside, true);
+        resolve(picked);
+      });
+      const pick = (index: number | null) => {
+        picked = index;
+        shown.close();
+      };
+      const box = document.createElement('div');
+      box.setAttribute('role', 'menu');
+      const title = document.createElement('p');
+      title.textContent = 'Add to qui';
+      box.append(title);
+      clickTargets.forEach((label, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('role', 'menuitem');
+        const key = document.createElement('kbd');
+        key.textContent = index < 9 ? String(index + 1) : '';
+        const name = document.createElement('span');
+        name.textContent = label;
+        button.append(key, name);
+        button.addEventListener('click', (event) => {
+          if (!event.isTrusted) return;
+          event.preventDefault();
+          event.stopPropagation();
+          pick(index);
+        });
+        box.append(button);
+      });
+      shown.root.append(box);
+      document.addEventListener('keydown', onKey, true);
+      document.addEventListener('click', onOutside, true);
+    });
+  }
+
+  async function rowAnswer(row: TorrentRow, link: Element): Promise<PageBadge> {
+    if (!checked.has(row.element) || !row.answer) void checkRows([row.element]);
+    const answer = row.answer ?? Promise.resolve(NONE);
+    try {
+      const first = await Promise.race([answer, Promise.resolve(NOT_ANSWERED)]);
+      if (first !== NOT_ANSWERED) return first;
+      const waiting = showWaiting(link);
+      try {
+        return await answer;
+      } finally {
+        waiting.close();
+      }
+    } catch {
+      return NONE;
+    }
+  }
+
+  async function sendClick(row: TorrentRow, link: HTMLAnchorElement): Promise<void> {
+    const linkUrl = link.href;
+    const badge = await rowAnswer(row, link);
+    if (stopped) return;
+    const action = badge.kind === 'none' ? null : clickAction(row, badge);
+    if (action) {
+      await action();
+      return;
+    }
+    if (clickTargets.length === 0) return;
+    const target = clickTargets.length === 1 ? 0 : await choose(link);
+    if (target === null || stopped) return;
+    await deps.send({ type: 'add-from-page', linkUrl, target });
+  }
+
+  function clickedDownload(event: MouseEvent): { row: TorrentRow; link: HTMLAnchorElement } | null {
+    if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return null;
+    if (stopped || endPick || clickTargets.length === 0) return null;
+    const path = event.composedPath();
+    if (path.some((node) => isOurs(node as Node))) return null;
+    const link = path.find((node): node is HTMLAnchorElement => node instanceof view.HTMLAnchorElement && node.hasAttribute('href'));
+    const row = link && rowOf(link);
+    return link && row && row.links.includes(link) && row.urls.has(link.href) ? { row, link } : null;
+  }
+
+  function onClick(event: MouseEvent): void {
+    const clicked = clickedDownload(event);
+    if (!clicked) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (clicking.has(clicked.row)) return;
+    clicking.add(clicked.row);
+    sendClick(clicked.row, clicked.link).catch(() => {}).finally(() => clicking.delete(clicked.row));
+  }
+
+  document.addEventListener('click', onClick, true);
+
   return {
     ready,
     recheckLink(url) {
@@ -604,9 +777,15 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       });
     },
     pick,
+    setClickTargets(labels) {
+      clickTargets = labels;
+      panel?.close();
+    },
     stop() {
       stopped = true;
       endPick?.();
+      panel?.close();
+      document.removeEventListener('click', onClick, true);
       near.stop();
       mutations.disconnect();
       for (const stopTimer of timers) stopTimer();

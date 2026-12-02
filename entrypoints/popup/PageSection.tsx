@@ -11,6 +11,8 @@ import {
   type PickOutcome,
 } from '@/lib/page-check-sites';
 import { errorMessage } from '@/lib/requests';
+import type { ClickTarget } from '@/lib/click-targets';
+import { ClickTargetPicker } from '@/components/ClickTargetPicker';
 import type { PageCheckMessage, PageCheckRun } from '../page-check.content';
 
 const NOT_SCRIPTABLE = 'This page can’t be checked. The browser doesn’t let extensions read it.';
@@ -39,6 +41,7 @@ export function PageSection() {
   const [tabId, setTabId] = useState<number | null>(null);
   const [site, setSite] = useState<string | null>(null);
   const [automatic, setAutomatic] = useState(false);
+  const [targets, setTargets] = useState<ClickTarget[]>([]);
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
@@ -56,6 +59,7 @@ export function PageSection() {
         lastPick.getValue(),
       ]);
       setAutomatic(settings.automatic && granted);
+      setTargets(settings.clickTargets);
       if (pick?.site === tabSite) {
         setNote(describePick(pick));
         await lastPick.removeValue();
@@ -123,6 +127,11 @@ export function PageSection() {
           <Text size="1" style={{ color: 'var(--color-muted)' }}>Checked automatically</Text>
           <Button size="1" variant="ghost" onClick={pickName}>Pick release name</Button>
         </Flex>
+        {site && (
+          <Box style={{ marginTop: 8 }}>
+            <ClickTargetPicker site={site} targets={targets} />
+          </Box>
+        )}
         {noteText}
       </Box>
     );
