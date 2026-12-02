@@ -216,12 +216,15 @@ describe('commentSources', () => {
       .toEqual(['format.test:501']);
     expect(commentSources('https://album.test/torrents.php?torrentid=6397286')).toEqual(['album.test:6397286']);
     expect(commentSources('https://www.movies.test/torrents.php?id=7&torrentid=12')).toEqual(['movies.test:12']);
+    expect(commentSources('https://series.test/torrents.php?action=reqlink&id=2299513')).toEqual(['series.test:2299513']);
+    expect(commentSources('https://series.test/torrents.php?action=download&id=2299513')).toEqual(['series.test:2299513']);
   });
 
   test('a year, a codec, or another number in a link names no torrent', () => {
     expect(commentSources('https://format.test/torrents/some-film-2025-1080p-ddp-5-1-grp.501')).toEqual(['format.test:501']);
     expect(commentSources('https://www.movies.test/details.php?id=7&hit=1')).toEqual([]);
     expect(commentSources('https://movies.test/torrents.php?id=7')).toEqual([]);
+    expect(commentSources('https://movies.test/torrents.php?action=edit&id=7')).toEqual([]);
   });
 
   test('a comment without a link names nothing', () => {

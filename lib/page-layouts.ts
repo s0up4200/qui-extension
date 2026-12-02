@@ -85,6 +85,8 @@ const NUMBERED: Shape = {
   detailsMakeRows: true,
 };
 
+const ALBUM_LINKS_BY_ID = ['download', 'reqlink'];
+
 const ALBUM: Shape = {
   download: (url, page) => url.hostname === page.hostname
     && url.pathname.endsWith('/torrents.php')
@@ -94,7 +96,11 @@ const ALBUM: Shape = {
   details: isAlbumPage,
   fileListId: (download, page) => isAlbumPage(page) ? download.searchParams.get('id') ?? undefined : undefined,
   torrentId: (download) => download.searchParams.get('id') ?? undefined,
-  linkedId: (url) => url.pathname.endsWith('/torrents.php') ? url.searchParams.get('torrentid') ?? undefined : undefined,
+  linkedId(url) {
+    if (!url.pathname.endsWith('/torrents.php')) return undefined;
+    const byId = ALBUM_LINKS_BY_ID.includes(url.searchParams.get('action') ?? '');
+    return url.searchParams.get(byId ? 'id' : 'torrentid') ?? undefined;
+  },
   anchor: (link) => link.closest('span') ?? link,
   label: labelAfterGroup,
   unnamedRows: true,
