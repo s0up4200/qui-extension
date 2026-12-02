@@ -13,11 +13,11 @@ import {
   listDirectories,
   checkDuplicates,
   checkRelease,
-  getTorrentComments,
+  findTorrentsBySource,
   type AddTorrentOptions,
 } from '@/lib/api';
 import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } from '@/lib/messaging';
-import { createRequestHandlers, errorMessage, type PageAnswers, type PageDeps, type PageLink } from '@/lib/requests';
+import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
@@ -43,7 +43,6 @@ import {
   enabledInstances,
   enabledInstanceList,
   pageMatches,
-  torrentSources,
 } from '@/lib/storage';
 import { createPendingCrossSeed } from '@/lib/pending-cross-seed';
 import { createPendingOneTimePath } from '@/lib/pending-one-time-path';
@@ -52,14 +51,10 @@ const CACHE_ALARM = 'refresh-cache';
 const MATCHES_KEPT_MS = 10 * 60_000;
 const ANSWERS_KEPT = 500;
 
-function sessionStore(item: typeof pageMatches) {
-  return { get: () => item.getValue(), set: (entries: CacheEntries) => item.setValue(entries) };
-}
-
-const answers: PageAnswers = {
-  matches: createAnswerCache(sessionStore(pageMatches), { lifetimeMs: MATCHES_KEPT_MS, max: ANSWERS_KEPT }),
-  sources: createAnswerCache(sessionStore(torrentSources), { lifetimeMs: Infinity, max: ANSWERS_KEPT }),
-};
+const answers = createAnswerCache(
+  { get: () => pageMatches.getValue(), set: (entries: CacheEntries) => pageMatches.setValue(entries) },
+  { lifetimeMs: MATCHES_KEPT_MS, max: ANSWERS_KEPT },
+);
 const REFRESH_MINUTES = 15;
 
 const pendingCrossSeed = createPendingCrossSeed(crossSeedPending, {
@@ -156,7 +151,7 @@ async function handleAdd(
     } else {
       await addTorrentFile(instanceId, await fetchTorrentFromTab(clickedLink(info, tab)), category, options);
     }
-    await answers.matches.clear();
+    await answers.clear();
     notify('Torrent Added', `Added to ${instanceName}${target ? ' / ' + target : ''}`);
     const link = tabLink(info, tab);
     if (link) await pageAdded(link);
@@ -371,7 +366,7 @@ export default defineBackground(() => {
   // --- onMessage: answer the background requests of the pages ---
   listenForRequests(createRequestHandlers({
     qui: {
-      getInstances, checkDuplicates, checkRelease, getTorrentComments, searchTorrents, getTorrentsByHash,
+      getInstances, checkDuplicates, checkRelease, findTorrentsBySource, searchTorrents, getTorrentsByHash,
       supportsPathAutocomplete, listDirectories,
     },
     crossSeed: pendingCrossSeed,
@@ -385,7 +380,7 @@ export default defineBackground(() => {
 
   // --- storage.onChanged: rebuild menus when menu settings change ---
   browser.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'local' && changes['enabledInstances']) answers.matches.clear().catch(() => {});
+    if (areaName === 'local' && changes['enabledInstances']) answers.clear().catch(() => {});
     if (
       areaName === 'local'
       && (

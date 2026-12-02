@@ -27,12 +27,13 @@ export interface PageLayout {
 interface Shape {
   download(url: URL, page: URL): boolean;
   details(url: URL): boolean;
-  fileListId?(download: URL): string | undefined;
+  fileListId?(download: URL, page: URL): string | undefined;
   torrentId?(download: URL): string | undefined;
   anchor?(link: Element): Element;
   buildName?(details: URL, shown: string, heading: string): string | null;
   // A row that links only to the details page still names one torrent.
   detailsMakeRows?: boolean;
+  unnamedRows?: boolean;
 }
 
 const DETAILS_LINK_BONUS = 2;
@@ -51,6 +52,13 @@ function isAlbumPage(url: URL): boolean {
   return url.pathname.endsWith('/torrents.php') && url.searchParams.has('id') && !url.searchParams.has('action');
 }
 
+function afterLinkGroup(link: Element): Element {
+  const group = link.closest('span') ?? link;
+  const cell = group.closest('td, li');
+  const links = cell ? [...cell.querySelectorAll('a')].filter((a) => !group.contains(a)) : [];
+  return links.at(-1) ?? group;
+}
+
 const TORRENT_FILE: Shape = {
   download: (url) => url.pathname.endsWith('.torrent'),
   details: (url) => /\/details\.php$/.test(url.pathname),
@@ -64,14 +72,14 @@ const NUMBERED: Shape = {
 };
 
 const ALBUM: Shape = {
-  download: (url, page) => isAlbumPage(page)
-    && url.pathname.endsWith('/torrents.php')
+  download: (url) => url.pathname.endsWith('/torrents.php')
     && url.searchParams.get('action') === 'download'
     && !!url.searchParams.get('id'),
   details: isAlbumPage,
-  fileListId: (download) => download.searchParams.get('id') ?? undefined,
+  fileListId: (download, page) => isAlbumPage(page) ? download.searchParams.get('id') ?? undefined : undefined,
   torrentId: (download) => download.searchParams.get('id') ?? undefined,
-  anchor: (link) => link.closest('span') ?? link,
+  anchor: afterLinkGroup,
+  unnamedRows: true,
 };
 
 const FORMAT_LINE: Shape = {
@@ -159,6 +167,7 @@ export function readLayout(document: Document): PageLayout {
   const h1 = document.querySelector('h1');
   const heading = h1 ? textOf(h1) : '';
   let single: { row: Element | null; name: string } | undefined;
+  const unnamed = new WeakSet<Element>();
 
   function shapeOf(link: HTMLAnchorElement): { shape: Shape; url: URL; download: boolean } | null {
     const url = hrefOf(link, page);
@@ -219,19 +228,21 @@ export function readLayout(document: Document): PageLayout {
       const { shape, url, download } = found;
       if (!download) return { row: link.closest('tr, li') ?? link, anchor: link, details: true };
       const row = link.closest('tr, li') ?? link;
+      if (shape.unnamedRows) unnamed.add(row);
       return {
         row,
         anchor: shape.anchor?.(link) ?? link,
         fileUrl: link.href,
-        fileListId: statedName(row) ? undefined : shape.fileListId?.(url),
+        fileListId: statedName(row) ? undefined : shape.fileListId?.(url, page),
         source: sourceOf(shape, url),
       };
     },
 
     rowName(row, ownLinks, selector) {
       const stated = statedName(row);
-      if (stated && !selector) return { name: stated, element: guess(row, ownLinks)?.element };
-      const found = (selector ? picked(row, selector) : guess(row, ownLinks))
+      const guessed = () => unnamed.has(row) ? null : guess(row, ownLinks);
+      if (stated && !selector) return { name: stated, element: guessed()?.element };
+      const found = (selector ? picked(row, selector) : guessed())
         ?? (singleTorrent().row === row ? { name: singleTorrent().name } : null);
       const url = found?.element && hrefOf(found.element, page);
       if (!found || !url) return found;

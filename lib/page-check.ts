@@ -53,14 +53,6 @@ interface TorrentRow {
   addedRechecks: number;
 }
 
-type ReleaseBadge = Extract<PageBadge, { kind: 'has-release' }>;
-
-interface RowAnswer {
-  row: TorrentRow;
-  ticket: number;
-  badge: PageBadge | null;
-}
-
 interface ReleaseQuery {
   name: string;
   size?: number;
@@ -178,6 +170,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   const seenLinks = new WeakSet<Element>();
   const checked = new WeakSet<Element>();
   const hashBadges = new Map<string, Promise<PageBadge>>();
+  const sourceBadges = new Map<string, Promise<PageBadge>>();
   const releaseBadges = new Map<string, Promise<PageBadge>>();
   const fileListNames = new Map<string, Promise<string | null>>();
   const pending = new Set<TorrentRow>();
@@ -244,7 +237,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
     if (ticket !== row.ticket) return false;
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
-    const showsAdd = row.magnet?.hash ? badge.kind === 'have-torrent' : badge.kind !== 'none';
+    const showsAdd = row.magnet?.hash || row.source ? badge.kind === 'have-torrent' : badge.kind !== 'none';
     if (showsAdd) row.addedRechecks = 0;
     if ((badge.kind === 'has-release' && !badge.ready) || row.addedRechecks > 0) {
       pending.add(row);
@@ -336,70 +329,58 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return nameBadge(row, query, recheck);
   }
 
-  /**
-   * A release that qui holds is this row's own torrent when its comment names the row's source.
-   * One request per instance for the whole pass; a failure leaves the release badges as they are.
-   */
-  async function findOwnTorrents(answers: RowAnswer[]): Promise<void> {
-    const byInstance = new Map<string, RowAnswer[]>();
-    for (const answer of answers) {
-      if (answer.badge?.kind !== 'has-release' || !answer.row.source) continue;
-      const list = byInstance.get(answer.badge.instanceId) ?? [];
-      list.push(answer);
-      byInstance.set(answer.badge.instanceId, list);
+  function exactBadges(
+    keys: (string | undefined)[],
+    known: Map<string, Promise<PageBadge>>,
+    ask: (missing: string[]) => Promise<Record<string, PageBadge>>,
+  ): Map<string, Promise<PageBadge>> {
+    const badges = new Map<string, Promise<PageBadge>>();
+    for (const key of keys) {
+      const badge = key && known.get(key);
+      if (key && badge) badges.set(key, badge);
     }
-    await Promise.all([...byInstance].map(async ([instanceId, list]) => {
-      const rows = list.map(({ row, badge }) => ({ hash: (badge as ReleaseBadge).hash, source: row.source! }));
-      const own = await deps.send({ type: 'check-sources', instanceId, rows }).catch((): string[] => []);
-      for (const answer of list) {
-        const { hash, instanceName, torrentName } = answer.badge as ReleaseBadge;
-        if (own.includes(hash)) answer.badge = { kind: 'have-torrent', instanceId, instanceName, hash, torrentName };
+    const missing = [...new Set(keys)].filter((key): key is string => !!key && !badges.has(key));
+    if (missing.length) {
+      const answer = ask(missing);
+      for (const key of missing) {
+        const badge = answer.then((found) => found[key] ?? NONE);
+        badges.set(key, badge);
+        known.set(key, badge);
+        badge.catch(() => known.delete(key));
       }
-    }));
+    }
+    return badges;
   }
 
   /** `recheck` asks qui again, past the answers that the background remembers. */
   async function checkRows(candidates: Element[], recheck = false): Promise<{ checked: number; badges: number }> {
-    const fresh: TorrentRow[] = [];
+    const due: TorrentRow[] = [];
     for (const element of candidates) {
       const row = rows.get(element);
       if (!row || checked.has(element)) continue;
       checked.add(element);
-      fresh.push(row);
+      due.push(row);
     }
-    const exact = new Map<string, Promise<PageBadge> | undefined>();
-    for (const row of fresh) {
-      const hash = row.magnet?.hash;
-      if (hash && !exact.has(hash)) exact.set(hash, hashBadges.get(hash));
-    }
-    const unknown = [...exact].filter(([, badge]) => !badge).map(([hash]) => hash);
-    if (unknown.length) {
-      const answer = deps.send({ type: 'check-hashes', hashes: unknown, ...(recheck && { fresh: true }) });
-      for (const hash of unknown) {
-        const badge = answer.then((found) => found[hash] ?? NONE);
-        exact.set(hash, badge);
-        hashBadges.set(hash, badge);
-        badge.catch(() => hashBadges.delete(hash));
-      }
-    }
-    const answers = (await Promise.all(fresh.map(async (row): Promise<RowAnswer | null> => {
+    const fresh = recheck ? { fresh: true } : {};
+    const byHash = exactBadges(due.map((row) => row.magnet?.hash), hashBadges,
+      (hashes) => deps.send({ type: 'check-hashes', hashes, ...fresh }));
+    const bySource = exactBadges(due.map((row) => row.magnet?.hash ? undefined : row.source), sourceBadges,
+      (sources) => deps.send({ type: 'check-sources', sources, ...fresh }));
+    const drawn = await Promise.all(due.map(async (row) => {
       const ticket = ++row.ticket;
       try {
         const hash = row.magnet?.hash;
-        const found = hash ? await exact.get(hash)! : NONE;
-        return { row, ticket, badge: found.kind !== 'none' ? found : await nameAnswer(row, recheck) };
+        const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
+        const found = exact ? await exact : NONE;
+        const badge = found.kind !== 'none' ? found : await nameAnswer(row, recheck);
+        return badge !== null && draw(row, ticket, badge);
       } catch (err) {
         checked.delete(row.element);
         firstError ??= err;
-        return null;
+        return false;
       }
-    }))).filter((answer) => answer !== null);
-    await findOwnTorrents(answers);
-    let badges = 0;
-    for (const { row, ticket, badge } of answers) {
-      if (badge && draw(row, ticket, badge)) badges++;
-    }
-    return { checked: fresh.length, badges };
+    }));
+    return { checked: due.length, badges: drawn.filter(Boolean).length };
   }
 
   function recheckPending(): void {
@@ -419,6 +400,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   function forget(row: TorrentRow): void {
     checked.delete(row.element);
     if (row.magnet?.hash) hashBadges.delete(row.magnet.hash);
+    if (row.source) sourceBadges.delete(row.source);
     if (row.releaseKey) releaseBadges.delete(row.releaseKey);
   }
 

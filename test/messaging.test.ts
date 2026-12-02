@@ -21,7 +21,7 @@ test('a page request reaches its handler in the background and keeps the error k
       getInstances: unused,
       checkDuplicates: unused,
       checkRelease: unused,
-      getTorrentComments: unused,
+      findTorrentsBySource: unused,
       searchTorrents: unused,
       getTorrentsByHash: unused,
       supportsPathAutocomplete: async (instanceId) => instanceId === '1',
@@ -49,7 +49,7 @@ test('a page request reaches its handler in the background and keeps the error k
       removeSite: unused,
       pageAdded: unused,
     },
-    answers: { matches: unusedCache, sources: unusedCache },
+    answers: unusedCache,
   } satisfies RequestDeps));
 
   expect(await sendToBackground({ type: 'supports-path-autocomplete', instanceId: '1' })).toBe(true);

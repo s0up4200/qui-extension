@@ -79,10 +79,13 @@ export function torrentSource(url: URL, torrentId: string): string {
   return `${siteHost(url.hostname)}:${Number(torrentId)}`;
 }
 
-/**
- * The places that the links in a torrent's comment can name: each whole number of each link,
- * with the link's site. A tracker that writes the torrent's page into the comment names its own torrent there.
- */
+export function splitSource(source: string): { host: string; id: string } {
+  const at = source.lastIndexOf(':');
+  return { host: source.slice(0, at), id: source.slice(at + 1) };
+}
+
+const TORRENT_ID_PARAM = /^torrent_?id$/i;
+
 export function commentSources(comment: string): string[] {
   const sources = new Set<string>();
   for (const [text] of comment.matchAll(COMMENT_URL)) {
@@ -92,7 +95,8 @@ export function commentSources(comment: string): string[] {
     } catch {
       continue;
     }
-    const parts = [...url.pathname.split(/[/.\-_]/), ...url.searchParams.values()];
+    const named = [...url.searchParams].filter(([key]) => TORRENT_ID_PARAM.test(key)).map(([, value]) => value);
+    const parts = named.length ? named : [...url.pathname.split(/[/.\-_]/), ...url.searchParams.values()];
     for (const part of parts) {
       if (/^\d{1,15}$/.test(part)) sources.add(torrentSource(url, part));
     }

@@ -4,7 +4,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 const originalBrowser = Reflect.get(globalThis, 'browser');
 const originalFetch = globalThis.fetch;
 Object.assign(globalThis, { browser: fakeBrowser });
-const { addTorrent, checkDuplicates, checkRelease, getInstances } = await import('../lib/api');
+const { addTorrent, checkDuplicates, checkRelease, findTorrentsBySource, getInstances } = await import('../lib/api');
 
 // The fake browser does not implement permissions.
 const contains = spyOn(fakeBrowser.permissions, 'contains').mockImplementation(async () => true);
@@ -135,5 +135,39 @@ describe('page check calls', () => {
   test('the name check throws on another error', async () => {
     stubFetch(reply(500, { error: 'index not ready' }));
     await expect(checkRelease({ name: 'x', instanceIds: ['1'] })).rejects.toThrow('HTTP 500: index not ready');
+  });
+});
+
+describe('findTorrentsBySource', () => {
+  test('asks qui\'s own copy of the list for the comments that name these ids on this site', async () => {
+    const asked: URL[] = [];
+    stubFetch(async (request) => {
+      asked.push(new URL(request.url));
+      return Response.json({ torrents: [{ hash: 'ABC', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12' }] });
+    });
+
+    const found = await findTorrentsBySource('2', 'album.test', ['12', '345']);
+
+    expect(found).toEqual([{ hash: 'abc', name: 'Held', comment: 'https://album.test/torrents.php?torrentid=12' }]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.pathname).toBe('/api/instances/2/torrents');
+    expect(Object.fromEntries(asked[0]!.searchParams)).toEqual({
+      filters: JSON.stringify({ expr: 'Comment contains "album.test" && Comment matches "[^0-9](12|345)([^0-9]|$)"' }),
+      limit: '8',
+      prefer: 'cached',
+    });
+  });
+
+  test('sends nothing for a site or an id that could change the filter', async () => {
+    const asked: string[] = [];
+    stubFetch(async (request) => {
+      asked.push(request.url);
+      return Response.json({ torrents: [] });
+    });
+
+    expect(await findTorrentsBySource('2', 'album.test" || true || "', ['1'])).toEqual([]);
+    expect(await findTorrentsBySource('2', 'album.test', ['1)|(.*'])).toEqual([]);
+    expect(await findTorrentsBySource('2', 'album.test', [])).toEqual([]);
+    expect(asked).toEqual([]);
   });
 });

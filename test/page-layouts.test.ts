@@ -74,15 +74,23 @@ describe('torrentLink', () => {
     }
   });
 
-  test('an album download names its file list and puts the badge after its link group', () => {
-    const body = `<table><tr id="row"><td><span id="group">[ <a href="torrents.php?action=download&amp;id=99&amp;torrent_pass=x">DL</a> ]</span></td></tr></table>`;
-    const album = page('https://album.test/torrents.php?id=5', body);
+  test('an album download names its file list and puts the badge after the row name that follows its link group', () => {
+    const body = `<table><tr id="row"><td><span id="group">[ <a href="torrents.php?action=download&amp;id=99&amp;torrent_pass=x">DL</a> ]</span>
+      &raquo; <a id="name" href="torrents.php?id=5&amp;torrentid=99">FLAC / Lossless / WEB</a></td></tr></table>`;
+    const link = 'torrents.php?action=download&id=99&torrent_pass=x';
 
-    expect(album.link('torrents.php?action=download&id=99&torrent_pass=x')).toMatchObject({
-      row: 'row', anchor: 'group', fileListId: '99', source: 'album.test:99',
+    expect(page('https://album.test/torrents.php?id=5', body).link(link)).toMatchObject({
+      row: 'row', anchor: 'name', fileListId: '99', source: 'album.test:99',
     });
-    expect(page('https://album.test/torrents.php?searchstr=x', body).link('torrents.php?action=download&id=99&torrent_pass=x'))
-      .toBeNull();
+    expect(page('https://album.test/torrents.php?searchstr=x', body).link(link)).toMatchObject({
+      row: 'row', anchor: 'name', fileListId: undefined, source: 'album.test:99',
+    });
+  });
+
+  test('an album download with no row name after its link group puts the badge after the group', () => {
+    const body = `<table><tr id="row"><td><span id="group">[ <a href="torrents.php?action=download&amp;id=99">DL</a> ]</span></td></tr></table>`;
+
+    expect(page('https://album.test/torrents.php?id=5', body).link('torrents.php?action=download&id=99')).toMatchObject({ anchor: 'group' });
   });
 });
 

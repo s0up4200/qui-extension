@@ -205,22 +205,26 @@ export async function getTorrentsByHash(instanceId: string, hashes: string[]): P
   return torrentSummaries(raw);
 }
 
-/**
- * The comment of each torrent with these hashes, in one request. `prefer: cached` makes qui answer from its own
- * copy of the torrent list, with no call to qBittorrent.
- * qBittorrent 5.0 or later reports comments; an older one gives every torrent an empty comment.
- */
-export async function getTorrentComments(instanceId: string, hashes: string[]): Promise<Record<string, string>> {
-  if (hashes.length === 0) return {};
+export interface CommentedTorrent {
+  hash: string;
+  name: string;
+  comment: string;
+}
+
+const SITE_HOST = /^[a-z0-9.-]+$/;
+const TORRENT_ID = /^\d{1,15}$/;
+const MATCHES_PER_ID = 4;
+
+export async function findTorrentsBySource(instanceId: string, host: string, ids: string[]): Promise<CommentedTorrent[]> {
+  if (!SITE_HOST.test(host) || ids.length === 0 || !ids.every((id) => TORRENT_ID.test(id))) return [];
+  const expr = `Comment contains "${host}" && Comment matches "[^0-9](${ids.join('|')})([^0-9]|$)"`;
   const client = await getClient();
   const raw = await client
     .get(`api/instances/${instanceId}/torrents`, {
-      searchParams: { filters: JSON.stringify({ hashes }), limit: hashes.length, prefer: 'cached' },
+      searchParams: { filters: JSON.stringify({ expr }), limit: ids.length * MATCHES_PER_ID, prefer: 'cached' },
     })
-    .json<{ torrents: { hash: string; comment?: string }[] | null }>();
-  const comments: Record<string, string> = {};
-  for (const { hash, comment } of raw.torrents ?? []) comments[hash.toLowerCase()] = comment ?? '';
-  return comments;
+    .json<{ torrents: { hash: string; name: string; comment?: string }[] | null }>();
+  return (raw.torrents ?? []).map(({ hash, name, comment }) => ({ hash: hash.toLowerCase(), name, comment: comment ?? '' }));
 }
 
 /**

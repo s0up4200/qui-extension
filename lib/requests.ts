@@ -5,7 +5,7 @@ import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed'
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
-import { commentSources } from './torrent-links';
+import { commentSources, splitSource } from './torrent-links';
 
 export interface RequestSender {
   tabId?: number;
@@ -35,25 +35,15 @@ export interface ReleaseCheck {
   refused: boolean;
 }
 
-/**
- * What the background remembers of qui's answers to page checks.
- * `matches`: page badges by hash and by release name, for a short time; cleared after each add.
- * `sources`: the torrent sources in the comment of each torrent that qui holds; a comment never changes.
- */
-export interface PageAnswers {
-  matches: AnswerCache;
-  sources: AnswerCache;
-}
-
 export interface RequestDeps {
-  qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'getTorrentComments' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
+  qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
   crossSeed: PendingCrossSeed;
   oneTimePath: PendingOneTimePath;
   refresh(): Promise<RefreshResult>;
   saveConnection: typeof saveConnection;
   notify(title: string, message: string): void;
   pages: PageDeps;
-  answers: PageAnswers;
+  answers: AnswerCache;
 }
 
 /** `stale`: a newer right-click replaced the torrent of the window. */
@@ -79,25 +69,56 @@ export function errorMessage(err: unknown): string {
  * The handler of a request is the only source of its parameters and its result type.
  */
 export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {
-  async function askHashes(hashes: string[]): Promise<Record<string, PageBadge>> {
-    const instances = await pages.instances();
-    const replies = await Promise.allSettled(instances.map(async (instance) =>
-      badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, hashes))));
+  async function exactBadges(
+    kind: 'hash' | 'source',
+    keys: string[],
+    fresh: boolean,
+    ask: (instance: api.Instance, missing: string[]) => Promise<Map<string, PageBadge>>,
+  ): Promise<Record<string, PageBadge>> {
+    const keyOf = (key: string) => `${kind}:${key}`;
+    const known = fresh ? new Map<string, unknown>() : await answers.read(keys.map(keyOf));
+    const found: Record<string, PageBadge> = {};
+    for (const key of keys) {
+      const badge = known.get(keyOf(key)) as PageBadge | undefined;
+      if (badge && badge.kind !== 'none') found[key] = badge;
+    }
+    const missing = keys.filter((key) => !known.has(keyOf(key)));
+    if (missing.length === 0) return found;
+    const replies = await Promise.allSettled((await pages.instances()).map((instance) => ask(instance, missing)));
     const failed = replies.find((a) => a.status === 'rejected');
     if (failed && replies.every((a) => a.status === 'rejected')) throw failed.reason;
-    const found: Record<string, PageBadge> = {};
     for (const reply of replies) {
       if (reply.status === 'rejected') continue;
-      for (const [hash, badge] of reply.value) found[hash] ??= badge;
+      for (const [key, badge] of reply.value) found[key] ??= badge;
     }
-    // A partial answer could miss the instance that holds a torrent, so only a full one is kept.
-    if (!failed) await answers.matches.write(hashes.map((hash) => [`hash:${hash}`, found[hash] ?? NONE]));
+    if (!failed) await answers.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
     return found;
+  }
+
+  async function sourcesIn(instance: api.Instance, sources: string[]): Promise<Map<string, PageBadge>> {
+    const idsByHost = new Map<string, string[]>();
+    for (const source of sources) {
+      const { host, id } = splitSource(source);
+      idsByHost.set(host, [...idsByHost.get(host) ?? [], id]);
+    }
+    const wanted = new Set(sources);
+    const badges = new Map<string, PageBadge>();
+    for (const [host, ids] of idsByHost) {
+      for (const torrent of await qui.findTorrentsBySource(instance.id, host, ids)) {
+        for (const source of commentSources(torrent.comment)) {
+          if (!wanted.has(source) || badges.has(source)) continue;
+          badges.set(source, {
+            kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash: torrent.hash, torrentName: torrent.name,
+          });
+        }
+      }
+    }
+    return badges;
   }
 
   return {
     'save-connection': async (connection: Connection) => {
-      await Promise.all([answers.matches.clear(), answers.sources.clear()]);
+      await answers.clear();
       return saveConnection(connection, refresh);
     },
     'test-connection': () => qui.getInstances(),
@@ -114,7 +135,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'apply-cross-seed': async ({ pendingId, ...selection }: { pendingId: string } & CrossSeedSelection) => {
       try {
         const { summary, page } = await crossSeed.apply(pendingId, selection);
-        await answers.matches.clear();
+        await answers.clear();
         notify('Cross-seed Added', summary);
         if (page) await pages.pageAdded(page);
       } catch (err) {
@@ -125,7 +146,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'read-one-time-path': ({ pendingId }: { pendingId: string }) => oneTimePath.read(pendingId),
     'apply-one-time-path': async ({ pendingId, ...choice }: { pendingId: string; category: string; savePath: string }) => {
       const { summary, page } = await oneTimePath.apply(pendingId, choice);
-      await answers.matches.clear();
+      await answers.clear();
       notify('Torrent Added', summary);
       if (page) await pages.pageAdded(page);
     },
@@ -133,42 +154,21 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'list-directories': ({ instanceId, dirPath }: { instanceId: string; dirPath: string }) =>
       qui.listDirectories(instanceId, dirPath),
     /** `fresh` skips the remembered answers: a recheck must reach qui. */
-    'check-hashes': async ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }): Promise<Record<string, PageBadge>> => {
-      const known = fresh ? new Map<string, unknown>() : await answers.matches.read(hashes.map((hash) => `hash:${hash}`));
-      const found: Record<string, PageBadge> = {};
-      for (const hash of hashes) {
-        const badge = known.get(`hash:${hash}`) as PageBadge | undefined;
-        if (badge && badge.kind !== 'none') found[hash] = badge;
-      }
-      const missing = hashes.filter((hash) => !known.has(`hash:${hash}`));
-      return missing.length ? { ...found, ...await askHashes(missing) } : found;
-    },
+    'check-hashes': ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }) =>
+      exactBadges('hash', hashes, fresh, async (instance, missing) =>
+        badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
+    'check-sources': ({ sources, fresh = false }: { sources: string[]; fresh?: boolean }) =>
+      exactBadges('source', sources, fresh, sourcesIn),
     'check-release': async ({ name, size, fresh = false }: { name: string; size?: number; fresh?: boolean }): Promise<ReleaseCheck> => {
       const key = `name:${size ?? ''}:${name}`;
-      const known = fresh ? undefined : (await answers.matches.read([key])).get(key) as PageBadge | undefined;
+      const known = fresh ? undefined : (await answers.read([key])).get(key) as PageBadge | undefined;
       if (known) return { badge: known, refused: false };
       const instances = await pages.instances();
       if (instances.length === 0) return { badge: NONE, refused: false };
       const answer = await qui.checkRelease({ name, size, instanceIds: instances.map((i) => i.id) });
       const check = { badge: badgeFromReleaseCheck(answer, instances), refused: isRefusal(answer) };
-      if (!check.refused) await answers.matches.write([[key, check.badge]]);
+      if (!check.refused) await answers.write([[key, check.badge]]);
       return check;
-    },
-    /** The hashes whose torrent's comment names the source of its row: the exact torrent of that row. */
-    'check-sources': async ({ instanceId, rows }: { instanceId: string; rows: { hash: string; source: string }[] }) => {
-      const key = (hash: string) => `${instanceId}:${hash.toLowerCase()}`;
-      const hashes = [...new Set(rows.map((row) => row.hash.toLowerCase()))];
-      const known = await answers.sources.read(hashes.map(key));
-      const missing = hashes.filter((hash) => !known.has(key(hash)));
-      if (missing.length) {
-        const comments = await qui.getTorrentComments(instanceId, missing);
-        const read = missing.filter((hash) => hash in comments).map((hash): [string, string[]] =>
-          [key(hash), commentSources(comments[hash]!)]);
-        for (const [k, sources] of read) known.set(k, sources);
-        await answers.sources.write(read);
-      }
-      return rows.filter((row) => (known.get(key(row.hash)) as string[] | undefined)?.includes(row.source))
-        .map((row) => row.hash);
     },
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);

@@ -37,7 +37,7 @@ function qui(over: Partial<RequestDeps['qui']> = {}): RequestDeps['qui'] {
     getInstances: unused,
     checkDuplicates: unused,
     checkRelease: unused,
-    getTorrentComments: unused,
+    findTorrentsBySource: unused,
     searchTorrents: unused,
     getTorrentsByHash: unused,
     supportsPathAutocomplete: unused,
@@ -90,14 +90,11 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
 }
 
 function memoryAnswers(): RequestDeps['answers'] {
-  const store = () => {
-    let entries: CacheEntries | null = null;
-    return { get: async () => entries, set: async (next: CacheEntries) => { entries = next; } };
-  };
-  return {
-    matches: createAnswerCache(store(), { lifetimeMs: 60_000, max: 50 }),
-    sources: createAnswerCache(store(), { lifetimeMs: Infinity, max: 50 }),
-  };
+  let entries: CacheEntries | null = null;
+  return createAnswerCache(
+    { get: async () => entries, set: async (next: CacheEntries) => { entries = next; } },
+    { lifetimeMs: 60_000, max: 50 },
+  );
 }
 
 /** Fake qui and pending slots. Each test overrides the calls that it needs. */
@@ -526,9 +523,12 @@ describe('remembered answers', () => {
         calls.push(`hashes ${instanceId} ${hashes.join(',')}`);
         return [];
       },
-      getTorrentComments: async (instanceId, hashes) => {
-        calls.push(`comments ${instanceId} ${hashes.join(',')}`);
-        return { abc: 'https://redacted.sh/torrents.php?torrentid=6397286', def: 'no link here' };
+      findTorrentsBySource: async (instanceId, host, ids) => {
+        calls.push(`sources ${instanceId} ${host} ${ids.join(',')}`);
+        return instanceId === '3' ? [] : [
+          { hash: 'abc', name: 'Held.Release-GRP', comment: 'https://album.test/torrents.php?id=9&torrentid=6397286' },
+          { hash: 'def', name: 'Other.Release-GRP', comment: 'https://album.test/torrents.php?id=6397287&torrentid=5' },
+        ];
       },
       ...over,
     });
@@ -601,46 +601,43 @@ describe('remembered answers', () => {
     await ask();
     await handleRequest(handlers, { type: 'apply-one-time-path', pendingId: 'p', category: '', savePath: '/data' });
     await ask();
-    await answers.matches.write([['x', 1]]);
+    await answers.write([['x', 1]]);
     await handleRequest(handlers, { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' });
     await ask();
 
     expect(calls).toHaveLength(3);
-    expect((await answers.matches.read(['x'])).size).toBe(0);
+    expect((await answers.read(['x'])).size).toBe(0);
   });
 
-  test('the source check reads each comment once, and names the torrents whose comment names their row', async () => {
+  test('a source check asks each instance once per site, and names the torrent whose comment names the source', async () => {
     const { calls, fake } = counting();
-    const { handlers, answers } = setup({ qui: fake });
-    const rows = [
-      { hash: 'ABC', source: 'redacted.sh:6397286' },
-      { hash: 'def', source: 'redacted.sh:6397286' },
-      { hash: 'abc', source: 'redacted.sh:1' },
-    ];
+    const { handlers } = setup({ qui: fake });
+    const sources = ['album.test:6397286', 'album.test:6397287', 'movies.test:12'];
 
-    const first = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
-    const second = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+    const first = await handleRequest(handlers, { type: 'check-sources', sources });
+    const second = await handleRequest(handlers, { type: 'check-sources', sources });
 
-    expect(first).toEqual({ success: true, data: ['ABC'] });
-    expect(second).toEqual(first);
-    expect(calls).toEqual(['comments 1 abc,def']);
-    expect([...await answers.sources.read(['1:abc', '1:def'])]).toEqual([['1:abc', ['redacted.sh:6397286']], ['1:def', []]]);
-  });
-
-  test('a torrent missing from the reply is asked for again next time', async () => {
-    const { calls, fake } = counting({
-      getTorrentComments: async (instanceId, hashes) => {
-        calls.push(`comments ${instanceId} ${hashes.join(',')}`);
-        return {};
+    expect(first).toEqual({
+      success: true,
+      data: {
+        'album.test:6397286': { kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash: 'abc', torrentName: 'Held.Release-GRP' },
       },
     });
-    const { handlers } = setup({ qui: fake });
-    const rows = [{ hash: 'gone', source: 'redacted.sh:1' }];
+    expect(second).toEqual(first);
+    expect(calls.sort()).toEqual([
+      'sources 1 album.test 6397286,6397287', 'sources 1 movies.test 12',
+      'sources 3 album.test 6397286,6397287', 'sources 3 movies.test 12',
+    ]);
+  });
 
-    await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
-    const second = await handleRequest(handlers, { type: 'check-sources', instanceId: '1', rows });
+  test('a source check asks only for the sources that it has no answer for', async () => {
+    const { calls, fake } = counting();
+    const { handlers } = setup({ qui: fake, pages: pages({ instances: async () => [{ id: '3', name: 'nas' }] }) });
 
-    expect(second).toEqual({ success: true, data: [] });
-    expect(calls).toEqual(['comments 1 gone', 'comments 1 gone']);
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1', 'album.test:2'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], fresh: true });
+
+    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1']);
   });
 });

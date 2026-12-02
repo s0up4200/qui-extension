@@ -37,7 +37,7 @@ The marker that a page check draws on a torrent link. It is one of: you have thi
 _Avoid_: tag, label, indicator
 
 **Torrent source**:
-The site and the tracker's own number for a torrent, as "host:number". A page check reads it from a download link, and from the links in a torrent's comment in qBittorrent. A release that qui holds is the row's own torrent when its comment names the row's source.
+The site and the tracker's own number for a torrent, as "host:number". A page check reads it from a download link, and from the links in a torrent's comment in qBittorrent. A torrent in qui whose comment names the row's source is the row's own torrent.
 _Avoid_: torrent ID (that is the tracker's number alone), origin
 
 **Automatic site**:
