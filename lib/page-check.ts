@@ -2,6 +2,7 @@ import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, RequestResult } from './requests';
 import { folderName, readLayout } from './page-layouts';
 import type { Magnet } from './torrent-links';
+import { mountSwitcher, onStateChange, readState, ROW_ATTRIBUTE, rowStyle, type BadgeLook } from './page-badge-prototype';
 
 type PageRequest = 'check-hashes' | 'check-release' | 'open-torrent-in-qui' | 'open-cross-seed-from-page';
 
@@ -95,35 +96,17 @@ export function nameSelectorFor(row: Element, target: Element, rows: Element[]):
   return null;
 }
 
-const BADGE_STYLE = `
-:host { all: initial; display: inline-block; margin: 0 0 0 6px; vertical-align: middle; }
-button {
-  all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px;
-  padding: 1px 8px 1px 3px; border-radius: 999px; white-space: nowrap;
-  font: 600 11px/16px system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; cursor: pointer;
-}
-button[disabled] { cursor: default; }
-button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.mark { padding: 0 5px; border-radius: 999px; background: rgb(0 0 0 / 0.28); font-weight: 800; letter-spacing: 0.02em; }
-.have { background: oklch(0.55 0.19 260); }
-.ready { background: oklch(0.55 0.15 150); }
-.pending { background: oklch(0.5 0.01 260); }
-`;
-
-interface BadgeView {
-  label: string;
-  title: string;
-  tone: 'have' | 'ready' | 'pending';
-}
+type BadgeView = BadgeLook;
 
 function badgeView(badge: ShownBadge): BadgeView {
   switch (badge.kind) {
     case 'have-torrent':
-      return { label: 'You have this torrent', title: `${badge.instanceName}: ${badge.torrentName}`, tone: 'have' };
+      return { label: 'You have this torrent', short: '✓', title: `${badge.instanceName}: ${badge.torrentName}`, tone: 'have' };
     case 'has-release': {
       const notes = [badge.ready ? '' : 'still downloading', badge.byNameOnly ? 'matched by name only' : ''].filter(Boolean);
       return {
         label: 'qui has this release',
+        short: badge.ready ? '✓' : '…',
         title: `${badge.instanceName}: ${badge.torrentName}${notes.length ? ` (${notes.join(', ')})` : ''}`,
         tone: badge.ready ? 'ready' : 'pending',
       };
@@ -131,6 +114,7 @@ function badgeView(badge: ShownBadge): BadgeView {
     case 'episodes':
       return {
         label: badge.total > 0 ? `${badge.held}/${badge.total} episodes in qui` : `${badge.held} episodes in qui`,
+        short: badge.total > 0 ? `${badge.held}/${badge.total}` : `${badge.held}`,
         title: `${badge.instanceName} holds ${badge.held} episodes of this season pack`,
         tone: 'ready',
       };
@@ -229,36 +213,50 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return found;
   }
 
-  function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
-    if (ticket !== row.ticket) return false;
+  // PROTOTYPE: the badge of each row, kept so a variant switch can redraw it.
+  const drawn = new Map<TorrentRow, PageBadge>();
+  let look = readState();
+  if (!document.querySelector(`[${BADGE_ATTRIBUTE}="prototype-style"]`)) document.head.append(rowStyle(BADGE_ATTRIBUTE));
+  mountSwitcher(BADGE_ATTRIBUTE);
+  const stopListening = onStateChange((state) => {
+    look = state;
+    for (const row of rows.values()) paint(row);
+  });
+  const SAMPLES: ShownBadge[] = [
+    { kind: 'has-release', instanceId: '0', instanceName: 'sample', hash: '', torrentName: 'sample', ready: true, byNameOnly: false },
+    { kind: 'have-torrent', instanceId: '0', instanceName: 'sample', hash: '', torrentName: 'sample' },
+    { kind: 'has-release', instanceId: '0', instanceName: 'sample', hash: '', torrentName: 'sample', ready: false, byNameOnly: false },
+    { kind: 'episodes', instanceId: '0', instanceName: 'sample', held: 3, total: 10 },
+  ];
+
+  function paint(row: TorrentRow): void {
     row.element.querySelector(`[${BADGE_ATTRIBUTE}]`)?.remove();
-    const showsAdd = row.magnet?.hash ? badge.kind === 'have-torrent' : badge.kind !== 'none';
-    if (showsAdd) row.addedRechecks = 0;
-    if ((badge.kind === 'has-release' && !badge.ready) || row.addedRechecks > 0) {
-      pending.add(row);
-      stopRechecks ??= deps.every(RECHECK_MS, recheckPending);
-    } else {
-      pending.delete(row);
+    if (row.element.hasAttribute(ROW_ATTRIBUTE)) row.element.removeAttribute('title');
+    row.element.removeAttribute(ROW_ATTRIBUTE);
+    if (stopped) return;
+    const real = drawn.get(row);
+    const index = [...rows.keys()].indexOf(row.element);
+    const badge: ShownBadge | null = real && real.kind !== 'none' ? real
+      : look.everyRow ? SAMPLES[index % SAMPLES.length]! : null;
+    if (!badge) return;
+    const view = badgeView(badge);
+    if (look.variant.marksRow) {
+      row.element.setAttribute(ROW_ATTRIBUTE, view.tone);
+      row.element.setAttribute('title', `qui: ${view.label} (${view.title})`);
+      return;
     }
-    if (badge.kind === 'none' || stopped) return false;
-    const { label, title, tone } = badgeView(badge);
+    const { style: css, content } = look.variant.inline!(view);
     const host = document.createElement('span');
     host.setAttribute(BADGE_ATTRIBUTE, badge.kind);
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
-    style.textContent = BADGE_STYLE;
+    style.textContent = css;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = tone;
-    button.title = title;
-    const mark = document.createElement('span');
-    mark.className = 'mark';
-    mark.textContent = 'qui';
-    const text = document.createElement('span');
-    text.className = 'label';
-    text.textContent = label;
-    button.append(mark, text);
-    const click = clickAction(row, badge);
+    button.title = `${view.label}: ${view.title}`;
+    button.setAttribute('aria-label', view.label);
+    button.append(...content);
+    const click = real && real.kind !== 'none' ? clickAction(row, real) : null;
     if (click) {
       button.addEventListener('click', (event) => {
         event.preventDefault();
@@ -273,6 +271,24 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     const anchor = named?.element ?? row.anchor;
     if (anchor.isConnected && row.element.contains(anchor) && anchor !== row.element) anchor.after(host);
     else row.element.append(host);
+  }
+
+  function draw(row: TorrentRow, ticket: number, badge: PageBadge): boolean {
+    if (ticket !== row.ticket) return false;
+    const showsAdd = row.magnet?.hash ? badge.kind === 'have-torrent' : badge.kind !== 'none';
+    if (showsAdd) row.addedRechecks = 0;
+    if ((badge.kind === 'has-release' && !badge.ready) || row.addedRechecks > 0) {
+      pending.add(row);
+      stopRechecks ??= deps.every(RECHECK_MS, recheckPending);
+    } else {
+      pending.delete(row);
+    }
+    drawn.set(row, badge);
+    if (badge.kind === 'none' || stopped) {
+      paint(row);
+      return false;
+    }
+    paint(row);
     return true;
   }
 
@@ -492,6 +508,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       near.stop();
       mutations.disconnect();
       stopRechecks?.();
+      stopListening();
       for (const host of document.querySelectorAll(`[${BADGE_ATTRIBUTE}]`)) host.remove();
     },
   };
