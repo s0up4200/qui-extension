@@ -21,6 +21,7 @@ test('a page request reaches its handler in the background and keeps the error k
       getInstances: unused,
       checkDuplicates: unused,
       checkRelease: unused,
+      checkSeasonPack: unused,
       findTorrentsBySource: unused,
       searchTorrents: unused,
       getTorrentsByHash: unused,

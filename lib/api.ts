@@ -379,14 +379,9 @@ export interface ReleaseCheckAnswer {
 
 const RELEASE_CHECK_ANSWERS = [200, 202, 403, 404];
 
-export async function checkRelease(
-  { name, size, instanceIds }: { name: string; size?: number; instanceIds: string[] },
-): Promise<ReleaseCheckAnswer> {
+async function postCheck(path: string, json: object): Promise<ReleaseCheckAnswer> {
   const client = await getClient();
-  const response = await client.post('api/cross-seed/webhook/check', {
-    json: { torrentName: name, size, instanceIds: instanceIds.map(Number) },
-    throwHttpErrors: (status) => !RELEASE_CHECK_ANSWERS.includes(status),
-  });
+  const response = await client.post(path, { json, throwHttpErrors: (status) => !RELEASE_CHECK_ANSWERS.includes(status) });
   const text = await response.text();
   let body: unknown = null;
   try {
@@ -395,4 +390,14 @@ export async function checkRelease(
     body = null;
   }
   return { status: response.status, body };
+}
+
+export function checkRelease(
+  { name, size, instanceIds }: { name: string; size?: number; instanceIds: string[] },
+): Promise<ReleaseCheckAnswer> {
+  return postCheck('api/cross-seed/webhook/check', { torrentName: name, size, instanceIds: instanceIds.map(Number) });
+}
+
+export function checkSeasonPack({ name, instanceIds }: { name: string; instanceIds: string[] }): Promise<ReleaseCheckAnswer> {
+  return postCheck('api/cross-seed/season-pack/check', { torrentName: name, instanceIds: instanceIds.map(Number) });
 }

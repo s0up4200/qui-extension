@@ -13,6 +13,7 @@ import {
   listDirectories,
   checkDuplicates,
   checkRelease,
+  checkSeasonPack,
   findTorrentsBySource,
   type AddTorrentOptions,
 } from '@/lib/api';
@@ -366,7 +367,7 @@ export default defineBackground(() => {
   // --- onMessage: answer the background requests of the pages ---
   listenForRequests(createRequestHandlers({
     qui: {
-      getInstances, checkDuplicates, checkRelease, findTorrentsBySource, searchTorrents, getTorrentsByHash,
+      getInstances, checkDuplicates, checkRelease, checkSeasonPack, findTorrentsBySource, searchTorrents, getTorrentsByHash,
       supportsPathAutocomplete, listDirectories,
     },
     crossSeed: pendingCrossSeed,

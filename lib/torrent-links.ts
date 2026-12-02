@@ -70,6 +70,12 @@ const RELEASE_MARKS: [RegExp, number][] = [
 
 export const RELEASE_NAME_MIN_SCORE = 2;
 
+const SEASON_PACK = /(?:^|[\s._-])S\d{1,3}(?=$|[\s._-])/i;
+
+export function isSeasonPack(name: string): boolean {
+  return SEASON_PACK.test(name);
+}
+
 export function releaseNameScore(text: string): number {
   const name = text.trim();
   if (name.length < 5 || name.length > 300) return 0;

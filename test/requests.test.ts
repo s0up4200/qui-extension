@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import type { CrossSeedProposals } from '../lib/api';
+import type { CrossSeedProposals, ReleaseCheckAnswer } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
@@ -38,6 +38,7 @@ function qui(over: Partial<RequestDeps['qui']> = {}): RequestDeps['qui'] {
     getInstances: unused,
     checkDuplicates: unused,
     checkRelease: unused,
+    checkSeasonPack: unused,
     findTorrentsBySource: unused,
     searchTorrents: unused,
     getTorrentsByHash: unused,
@@ -291,19 +292,26 @@ describe('save-connection', () => {
 describe('page checks', () => {
   const name = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
 
-  async function checkName(status: number, body: unknown, params: { name: string; size?: PageSize } = { name }) {
+  const NO_PACK = { status: 404, body: { ready: false, reason: 'no_matches' } };
+
+  async function checkName(status: number, body: unknown, params: { name: string; size?: PageSize } = { name }, pack: ReleaseCheckAnswer = NO_PACK) {
     const asked: unknown[] = [];
+    const packAsked: unknown[] = [];
     const { handlers } = setup({
       qui: qui({
         checkRelease: async (request) => {
           asked.push(request);
           return { status, body };
         },
+        checkSeasonPack: async (request) => {
+          packAsked.push(request);
+          return pack;
+        },
       }),
     });
     const response = await handleRequest(handlers, { type: 'check-release', ...params });
     if (!response.success) throw new Error(response.error.message);
-    return { ...(response.data as { badge: unknown; refused: boolean }), asked };
+    return { ...(response.data as { badge: unknown; refused: boolean }), asked, packAsked };
   }
 
   function match(over: Record<string, unknown> = {}) {
@@ -454,7 +462,39 @@ describe('page checks', () => {
       canCrossSeed: true, matches: [], recommendation: 'download',
       seasonPack: { instanceId: 3, matchedEpisodes: 8, totalEpisodes: 10, coverage: 0.8, thresholdSkipped: false },
     });
-    expect(badge).toEqual({ kind: 'episodes', instanceId: '3', instanceName: 'nas', held: 8, total: 10 });
+    expect(badge).toEqual({ kind: 'episodes', instanceId: '3', instanceName: 'nas', held: 8, total: 10, belowThreshold: false });
+  });
+
+  describe('a season pack that the webhook check does not answer', () => {
+    const NOTHING = { canCrossSeed: false, matches: [], recommendation: 'skip' };
+    const coverage = (instanceId: number, matchedEpisodes: number) =>
+      ({ instanceId, matchedEpisodes, totalEpisodes: 8, coverage: matchedEpisodes / 8 });
+
+    test('below the threshold of qui gives the most episodes that one instance holds, marked as below it', async () => {
+      const { badge, packAsked } = await checkName(404, NOTHING, { name }, {
+        status: 404, body: { ready: false, reason: 'below_threshold', matches: [coverage(3, 3), coverage(1, 5)] },
+      });
+      expect(packAsked).toEqual([{ name, instanceIds: ['1', '3'] }]);
+      expect(badge).toEqual({ kind: 'episodes', instanceId: '1', instanceName: 'seedbox', held: 5, total: 8, belowThreshold: true });
+    });
+
+    test('that qui can assemble is not marked as below the threshold', async () => {
+      const { badge } = await checkName(404, NOTHING, { name }, { status: 200, body: { ready: true, matches: [coverage(1, 7)] } });
+      expect(badge).toMatchObject({ kind: 'episodes', held: 7, belowThreshold: false });
+    });
+
+    test('with no episode held gives no badge', async () => {
+      const { badge } = await checkName(404, NOTHING, { name }, { status: 404, body: { ready: false, matches: [coverage(1, 0)] } });
+      expect(badge).toEqual({ kind: 'none' });
+    });
+
+    test('is asked only for a season pack that got no answer', async () => {
+      const episode = await checkName(404, NOTHING, { name: 'Some.Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP' });
+      const film = await checkName(404, NOTHING, { name: 'Some.Film.2020.1080p.WEB-DL.DDP5.1.H.264-GRP' });
+      const held = await checkName(200, { canCrossSeed: true, matches: [match()], recommendation: 'download' });
+      const refused = await checkName(403, { error: 'forbidden' });
+      expect([episode, film, held, refused].map((check) => check.packAsked)).toEqual([[], [], [], []]);
+    });
   });
 
   test('no match gives no badge', async () => {

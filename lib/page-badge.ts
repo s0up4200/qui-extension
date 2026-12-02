@@ -12,7 +12,7 @@ export type PageBadge =
     ready: boolean;
     byNameOnly: boolean;
   }
-  | { kind: 'episodes'; instanceId: string; instanceName: string; held: number; total: number }
+  | { kind: 'episodes'; instanceId: string; instanceName: string; held: number; total: number; belowThreshold: boolean }
   | { kind: 'none' };
 
 export type ShownBadge = Exclude<PageBadge, { kind: 'none' }>;
@@ -61,13 +61,17 @@ function readMatch(raw: unknown, instances: Instance[], size: PageSize | undefin
   };
 }
 
-function readSeasonPack(raw: unknown, instances: Instance[]): PageBadge {
-  if (typeof raw !== 'object' || raw === null) return NONE;
+type Episodes = Extract<PageBadge, { kind: 'episodes' }>;
+
+function readSeasonPack(raw: unknown, instances: Instance[], belowThreshold: boolean): Episodes | null {
+  if (typeof raw !== 'object' || raw === null) return null;
   const { instanceId, matchedEpisodes, totalEpisodes } = raw as Record<string, unknown>;
-  if (typeof instanceId !== 'number' || typeof matchedEpisodes !== 'number' || typeof totalEpisodes !== 'number') return NONE;
+  if (typeof instanceId !== 'number' || typeof matchedEpisodes !== 'number' || typeof totalEpisodes !== 'number') return null;
   const instance = instances.find((i) => i.id === String(instanceId));
-  if (!instance || matchedEpisodes < 1) return NONE;
-  return { kind: 'episodes', instanceId: instance.id, instanceName: instance.name, held: matchedEpisodes, total: totalEpisodes };
+  if (!instance || matchedEpisodes < 1) return null;
+  return {
+    kind: 'episodes', instanceId: instance.id, instanceName: instance.name, held: matchedEpisodes, total: totalEpisodes, belowThreshold,
+  };
 }
 
 function rank(match: Match): number {
@@ -88,5 +92,13 @@ export function badgeFromReleaseCheck({ status, body }: ReleaseCheckAnswer, inst
   if (read.some((m) => m === null)) return NONE;
   const best = read.filter((m): m is Match => m !== 'other-size').sort((a, b) => rank(a) - rank(b))[0];
   if (best) return best;
-  return status === 200 ? readSeasonPack(seasonPack, instances) : NONE;
+  return readSeasonPack(seasonPack, instances, false) ?? NONE;
+}
+
+export function badgeFromSeasonPackCheck({ status, body }: ReleaseCheckAnswer, instances: Instance[]): PageBadge {
+  if ((status !== 200 && status !== 404) || typeof body !== 'object' || body === null) return NONE;
+  const { ready, matches } = body as Record<string, unknown>;
+  if (!Array.isArray(matches)) return NONE;
+  const held = matches.map((m) => readSeasonPack(m, instances, ready !== true)).filter((m) => m !== null);
+  return held.sort((a, b) => b.held - a.held)[0] ?? NONE;
 }

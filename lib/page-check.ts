@@ -110,6 +110,7 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .have { background: oklch(0.55 0.17 260); }
 .ready { background: oklch(0.55 0.15 150); }
 .pending { background: oklch(0.5 0.01 260); }
+.partial { color: oklch(0.6 0.15 150); box-shadow: inset 0 0 0 1px currentColor; }
 `;
 
 interface BadgeView {
@@ -117,7 +118,7 @@ interface BadgeView {
   text: string;
   label: string;
   title: string;
-  tone: 'have' | 'ready' | 'pending';
+  tone: 'have' | 'ready' | 'pending' | 'partial';
 }
 
 function badgeView(badge: ShownBadge): BadgeView {
@@ -142,8 +143,8 @@ function badgeView(badge: ShownBadge): BadgeView {
       return {
         text: badge.total > 0 ? `qui ${badge.held}/${badge.total}` : `qui ${badge.held}`,
         label: badge.total > 0 ? `${badge.held}/${badge.total} episodes in qui` : `${badge.held} episodes in qui`,
-        title: `${badge.instanceName} holds ${badge.held} episodes of this season pack`,
-        tone: 'ready',
+        title: `${badge.instanceName} holds ${badge.held} episodes of this season pack${badge.belowThreshold ? ', fewer than qui needs to assemble it on its own' : ''}`,
+        tone: badge.belowThreshold ? 'partial' : 'ready',
       };
     default: {
       const unhandled: never = badge;

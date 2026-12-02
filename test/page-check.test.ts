@@ -296,9 +296,25 @@ describe('a numbered list without magnets', () => {
   const OTHER = 'Other.Show.S02.720p.HDTV.x264-GRP';
   const BIG = 'Big.Show.S03.1080p.WEB-DL.DDP5.1.H.264-GRP';
   const pack: ReleaseCheck = {
-    badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 8, total: 10 },
+    badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 8, total: 10, belowThreshold: false },
     refused: false,
   };
+
+  test('a season pack below the threshold of qui gets an outlined episode count', async () => {
+    const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
+      names: { [BIG]: { ...pack, badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 5, total: 10, belowThreshold: true } } },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.badges()).toEqual([{
+      row: '202',
+      label: '5/10 episodes in qui',
+      title: 'nas holds 5 episodes of this season pack, fewer than qui needs to assemble it on its own',
+      tone: 'partial',
+      after: BIG,
+    }]);
+  });
 
   test('reads names from the details links and sizes from the rows', async () => {
     const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {
