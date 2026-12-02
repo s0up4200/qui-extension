@@ -310,7 +310,7 @@ describe('a numbered list without magnets', () => {
     expect(page.badges()).toEqual([{
       row: '202',
       label: '5/10 episodes in qui',
-      title: 'nas holds 5 episodes of this season pack, fewer than qui needs to assemble it on its own',
+      title: 'nas holds 5 episodes of this season pack, fewer than qui needs to assemble it on its own. Click to pick episodes and assemble it anyway',
       tone: 'partial',
       after: BIG,
     }]);

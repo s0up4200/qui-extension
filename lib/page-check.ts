@@ -143,7 +143,7 @@ function badgeView(badge: ShownBadge): BadgeView {
       return {
         text: badge.total > 0 ? `qui ${badge.held}/${badge.total}` : `qui ${badge.held}`,
         label: badge.total > 0 ? `${badge.held}/${badge.total} episodes in qui` : `${badge.held} episodes in qui`,
-        title: `${badge.instanceName} holds ${badge.held} episodes of this season pack${badge.belowThreshold ? ', fewer than qui needs to assemble it on its own' : ''}`,
+        title: `${badge.instanceName} holds ${badge.held} episodes of this season pack${badge.belowThreshold ? ', fewer than qui needs to assemble it on its own. Click to pick episodes and assemble it anyway' : ''}`,
         tone: badge.belowThreshold ? 'partial' : 'ready',
       };
     default: {
