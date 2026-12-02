@@ -1,22 +1,26 @@
 # Release
 
-`bun run zip` and `bun run zip:firefox` write `qui-<version>-chrome.zip`, `qui-<version>-firefox.zip`, and `qui-<version>-sources.zip` to `.output/`.
+`bun run zip` and `bun run zip:firefox` write `qui-<version>-chrome.zip`, `qui-<version>-firefox.zip`, and `qui-<version>-sources.zip` to `.output/`. `scripts/release-notes.ts` reads the `CHANGELOG.md` section of the `package.json` version, and writes the GitHub release body (`.output/release-notes.md`: the Highlights, then the changelog) and the Firefox release notes (`.output/amo-metadata.json`: the Highlights alone). It fails on a section without `### Highlights`. The Chrome Web Store has no release notes field.
 
 ## Steps
 
-1. Date the `Unreleased` heading in `CHANGELOG.md` and set `version` in `package.json`. Merge it in a PR titled `chore: bump version to X.Y.Z`.
-2. Tag and push:
+1. Write the Highlights from the `Unreleased` section of `CHANGELOG.md`, with the brief in `.github/release-notes/highlights-brief.md`. Done when the user approves the text.
+2. In one PR titled `chore(release): vX.Y.Z`, rename the `Unreleased` heading to `X.Y.Z - YYYY-MM-DD`, put the approved `### Highlights` first in that section, and set `version` in `package.json`. Done when the PR is merged.
+3. Tag and push:
    ```bash
    git tag -s vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
    ```
-   CI builds the zips and attaches them to the GitHub release. Done when `gh release view vX.Y.Z --json assets` lists all three zips.
-3. Upload to the stores:
+   CI builds the zips and makes a draft GitHub release with the Highlights. A draft is posted nowhere. Done when `gh release view vX.Y.Z --json isDraft,assets` shows a draft with all three zips.
+4. Upload to the stores from the tagged commit:
    ```bash
    bun run submit
    ```
    Done when the output shows a green check for both `Chrome Web Store` and `Firefox Addon Store`.
-
-   `scripts/amo-metadata.ts` turns the CHANGELOG section of the current version into the Firefox release notes. The Chrome Web Store has no release notes field.
+5. Publish the release:
+   ```bash
+   gh release edit vX.Y.Z --draft=false --latest
+   ```
+   Done when `gh release view vX.Y.Z --json isDraft` shows `false`.
 
 ## `.env.submit`
 

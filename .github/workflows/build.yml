@@ -42,13 +42,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun scripts/release-notes.ts
+
       - uses: actions/download-artifact@v8
         with:
           name: extensions
           path: extensions
 
-      - name: Create GitHub Release
+      - name: Create draft GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: extensions/*
-          generate_release_notes: true
+          body_path: .output/release-notes.md
+          draft: true
