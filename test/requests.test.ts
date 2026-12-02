@@ -397,6 +397,12 @@ describe('page checks', () => {
       expect(badge).toEqual({ kind: 'none' });
     });
 
+    test('a file a few bytes off the size that the page states, such as one with edited tags, gives no badge', async () => {
+      const page = { bytes: 18_881_841_544, margin: 0 };
+      const { badge } = await heldBy(percentApart(page.bytes, 18_881_841_538), page);
+      expect(badge).toEqual({ kind: 'none' });
+    });
+
     test('a few extra small files on top of the stated size still give the badge', async () => {
       const { badge } = await heldBy(percentApart(stated.bytes, stated.bytes - 4096), stated);
       expect(badge).toMatchObject({ kind: 'has-release' });

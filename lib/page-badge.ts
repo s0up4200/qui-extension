@@ -31,14 +31,16 @@ export function badgesFromDuplicates(instance: Instance, duplicates: DuplicateTo
 }
 
 const MATCH_TYPES = ['exact', 'size', 'metadata'];
-const EXTRA_FILE_BYTES = 1024 ** 2;
+const EXTRA_FILES_BYTES = { least: 1024, most: 1024 ** 2 };
 
 type Match = Extract<PageBadge, { kind: 'has-release' }>;
 
 function sizesAgree(size: PageSize | undefined, percentApart: number): boolean {
   if (!size) return true;
   const apart = percentApart / 100;
-  return (size.bytes * apart) / (1 + apart) <= size.margin + EXTRA_FILE_BYTES;
+  const bytesApart = Math.round((size.bytes * apart) / (1 + apart));
+  return bytesApart <= size.margin
+    || (bytesApart >= EXTRA_FILES_BYTES.least && bytesApart <= size.margin + EXTRA_FILES_BYTES.most);
 }
 
 function readMatch(raw: unknown, instances: Instance[], size: PageSize | undefined): Match | 'other-size' | null {
