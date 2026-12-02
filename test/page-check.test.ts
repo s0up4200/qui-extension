@@ -200,6 +200,17 @@ describe('a numbered list with magnets', () => {
     ]);
   });
 
+  test('a click on a release that is still downloading opens it in qui, since qui cannot cross-seed onto it yet', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, names: { [MOVIE]: release(MOVIE, false) } });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('102');
+
+    expect(page.sent).toEqual([{ type: 'open-torrent-in-qui', instanceId: '1', hash: 'f00d' }]);
+  });
+
   test('rows that the page shows again are not sent again, and only the new row is checked', async () => {
     const page = load('numbered-list.html', 'https://list.test/torrents', answers);
     await page.check.ready;

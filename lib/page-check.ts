@@ -305,7 +305,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       case 'have-torrent':
         return openInQui(badge.hash);
       case 'has-release':
-        return openPicker ?? openInQui(badge.hash);
+        return (badge.ready && openPicker) || openInQui(badge.hash);
       case 'episodes':
         return openPicker;
       default: {
