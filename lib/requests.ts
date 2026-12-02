@@ -25,7 +25,6 @@ export interface PageDeps {
   setAutomaticSite(site: string, on: boolean): Promise<void>;
   setNameSelector(site: string, nameSelector: string): Promise<void>;
   removeSite(site: string): Promise<void>;
-  nameCheckRefused(refused: boolean): Promise<void>;
   pageAdded(link: PageLink): Promise<void>;
 }
 
@@ -68,13 +67,7 @@ export function errorMessage(err: unknown): string {
  */
 export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages }: RequestDeps) {
   return {
-    'save-connection': async (connection: Connection) => {
-      try {
-        return await saveConnection(connection, refresh);
-      } finally {
-        await pages.nameCheckRefused(false);
-      }
-    },
+    'save-connection': (connection: Connection) => saveConnection(connection, refresh),
     'test-connection': () => qui.getInstances(),
     'refresh-cache': () => refresh(),
     'search-torrents': ({ instanceId, query }: { instanceId: string; query: string }) =>
@@ -122,9 +115,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const instances = await pages.instances();
       if (instances.length === 0) return { badge: NONE, refused: false };
       const answer = await qui.checkRelease({ name, size, instanceIds: instances.map((i) => i.id) });
-      const refused = isRefusal(answer);
-      await pages.nameCheckRefused(refused);
-      return { badge: badgeFromReleaseCheck(answer, instances), refused };
+      return { badge: badgeFromReleaseCheck(answer, instances), refused: isRefusal(answer) };
     },
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);

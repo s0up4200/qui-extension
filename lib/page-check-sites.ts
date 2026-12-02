@@ -18,8 +18,6 @@ export const pageCheckSites = storage.defineItem<Record<string, SiteSettings>>('
 
 export const lastPick = storage.defineItem<PickOutcome | null>('local:lastPick', { fallback: null });
 
-export const nameCheckRefused = storage.defineItem<boolean>('session:nameCheckRefused', { fallback: false });
-
 export const wantedAutomaticSite = storage.defineItem<string | null>('session:wantedAutomaticSite', { fallback: null });
 
 export function siteOf(url: string | undefined): string | null {

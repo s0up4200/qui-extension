@@ -4,7 +4,6 @@ import { browser } from 'wxt/browser';
 import { sendToBackground } from '@/lib/messaging';
 import {
   lastPick,
-  nameCheckRefused,
   PAGE_CHECK_SCRIPT_FILE,
   siteOf,
   sitePattern,
@@ -27,6 +26,7 @@ function describeRun(run: PageCheckRun | undefined): string {
 function describePick(pick: PickOutcome): string | null {
   if (pick.ok) return 'Release names on this site now come from your pick.';
   if (pick.reason === 'cancelled') return null;
+  if (pick.reason === 'no-rows') return 'There’s nothing to pick here: this page has no torrent links the extension knows.';
   return 'That pick did not work. Click a release name inside a torrent row.';
 }
 
@@ -49,7 +49,6 @@ export function PageSection() {
       const tabSite = siteOf(tab?.url);
       setTabId(tab?.id ?? null);
       setSite(tabSite);
-      setRefused(await nameCheckRefused.getValue());
       if (!tabSite) return;
       const [settings, granted, pick] = await Promise.all([
         siteSettings(tabSite),
@@ -63,15 +62,17 @@ export function PageSection() {
       }
     }
     load();
-    return nameCheckRefused.watch((value) => setRefused(value ?? false));
   }, []);
 
   async function checkPage() {
     if (tabId === null) return;
     setChecking(true);
     setNote(null);
+    setRefused(false);
     try {
-      setNote(describeRun(await runPageCheck(tabId)));
+      const run = await runPageCheck(tabId);
+      setNote(describeRun(run));
+      setRefused(run?.ok === true && run.refused);
     } catch {
       setNote(NOT_SCRIPTABLE);
     } finally {

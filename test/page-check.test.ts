@@ -155,7 +155,7 @@ describe('a UNIT3D list with magnets', () => {
     const summary = await page.check.ready;
     await page.settled();
 
-    expect(summary).toEqual({ rows: 3, checked: 3, badges: 2 });
+    expect(summary).toEqual({ rows: 3, checked: 3, badges: 2, refused: false });
     expect(page.badges()).toEqual([
       { row: '101', label: 'You have this torrent', title: `seedbox: ${SHOW}`, tone: 'have', after: SHOW },
       { row: '102', label: 'qui has this release', title: `seedbox: ${MOVIE}`, tone: 'ready', after: MOVIE },
@@ -340,6 +340,14 @@ describe('a UNIT3D list without magnets', () => {
     expect(page.ticks).toEqual([]);
   });
 
+  test('a refused name check shows in the summary of the page', async () => {
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {
+      names: { [OTHER]: { badge: { kind: 'none' }, refused: true } },
+    });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+  });
+
   test('a name selector overrides the guessed name', async () => {
     const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {}, '.torrent-search--list__uploader a');
     await page.check.ready;
@@ -388,6 +396,23 @@ describe('a Gazelle album page', () => {
     expectOnlyAllowedRequests(page.requests);
   });
 
+  test('reads a file list that is already on the page, and fetches only the others', async () => {
+    const page = load('gazelle-album-inline-files.html', 'https://gazelle.test/torrents.php?id=55', {
+      fileLists: { 1002: samplePage('gazelle-filelist-1002.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
+      'https://gazelle.test/torrents.php?action=filelist&id=1002',
+      'https://gazelle.test/torrents.php?action=filelist&id=1003',
+    ]);
+    expect(page.sent.map((r) => r.name)).toContain(FOLDER);
+    expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
   test('a badge click opens the picker for the row\'s download link', async () => {
     const page = load('gazelle-album.html', 'https://gazelle.test/torrents.php?id=55', {
       fileLists: { 1001: samplePage('gazelle-filelist-1001.html') },
@@ -410,11 +435,19 @@ describe('a Gazelle album page', () => {
 describe('a Gazelle browse page', () => {
   test('gets no badges and sends no requests', async () => {
     const page = load('gazelle-browse.html', 'https://gazelle.test/torrents.php?searchstr=nils', {});
-    expect(await page.check.ready).toEqual({ rows: 0, checked: 0, badges: 0 });
+    expect(await page.check.ready).toEqual({ rows: 0, checked: 0, badges: 0, refused: false });
     await page.settled();
 
     expect(page.requests).toEqual([]);
     expect(page.badges()).toEqual([]);
+  });
+
+  test('a pick has no rows to pick from', async () => {
+    const page = load('gazelle-browse.html', 'https://gazelle.test/torrents.php?searchstr=nils', {});
+    await page.check.ready;
+
+    expect(await page.check.pick()).toEqual({ ok: false, reason: 'no-rows' });
+    expect(page.document.querySelector('[data-qui-badge="pick"]')).toBeNull();
   });
 });
 

@@ -82,7 +82,6 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     setAutomaticSite: unused,
     setNameSelector: unused,
     removeSite: unused,
-    nameCheckRefused: async () => {},
     pageAdded: async () => {},
     ...over,
   };
@@ -240,21 +239,6 @@ describe('save-connection', () => {
     expect(stored).toEqual({ serverUrl: 'https://new.test' });
   });
 
-  test('a saved connection clears the note that the key has no cross-seed access', async () => {
-    const refusals: boolean[] = [];
-    const { handlers } = setup({
-      saveConnection,
-      refresh: async () => ({ failedInstances: [] }),
-      pages: pages({ nameCheckRefused: async (refused) => { refusals.push(refused); } }),
-    });
-
-    await handleRequest(handlers, {
-      type: 'save-connection', url: 'https://old.test', apiKey: 'cross-seed-key', authUsername: '', authPassword: '',
-    });
-
-    expect(refusals).toEqual([false]);
-  });
-
   test('the same address with a trailing slash keeps the cache', async () => {
     const { handlers } = setup({ saveConnection, refresh: async () => ({ failedInstances: [] }) });
 
@@ -297,7 +281,6 @@ describe('page checks', () => {
 
   async function checkName(status: number, body: unknown, params: { name: string; size?: number } = { name }) {
     const asked: unknown[] = [];
-    const refusals: boolean[] = [];
     const { handlers } = setup({
       qui: qui({
         checkRelease: async (request) => {
@@ -305,11 +288,10 @@ describe('page checks', () => {
           return { status, body };
         },
       }),
-      pages: pages({ nameCheckRefused: async (refused) => { refusals.push(refused); } }),
     });
     const response = await handleRequest(handlers, { type: 'check-release', ...params });
     if (!response.success) throw new Error(response.error.message);
-    return { ...(response.data as { badge: unknown; refused: boolean }), asked, refusals };
+    return { ...(response.data as { badge: unknown; refused: boolean }), asked };
   }
 
   function match(over: Record<string, unknown> = {}) {
@@ -426,16 +408,15 @@ describe('page checks', () => {
     expect(badge).toEqual({ kind: 'none' });
   });
 
-  test('a key without cross-seed access gives no badge and records the refusal', async () => {
-    const { badge, refused, refusals } = await checkName(403, { error: 'forbidden' });
+  test('a key without cross-seed access gives no badge and reports the refusal', async () => {
+    const { badge, refused } = await checkName(403, { error: 'forbidden' });
     expect(badge).toEqual({ kind: 'none' });
     expect(refused).toBe(true);
-    expect(refusals).toEqual([true]);
   });
 
-  test('an answer after a refusal clears the refusal', async () => {
-    const { refusals } = await checkName(404, { matches: [] });
-    expect(refusals).toEqual([false]);
+  test('an answer that is not a refusal reports none', async () => {
+    const { refused } = await checkName(404, { matches: [] });
+    expect(refused).toBe(false);
   });
 
   test('an answer that this version does not know gives no badge', async () => {

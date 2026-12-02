@@ -60,7 +60,7 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 - **`page-check.ts`** — The page check module: finds the torrent rows, checks the rows near the screen with `check-hashes` and `check-release`, and draws page badges in shadow roots. Its document, background requests, file-list fetch, and timers are injected, so tests run it on saved pages in `test/fixtures/pages/` with happy-dom. It never downloads a `.torrent` file (`docs/adr/0002-a-page-check-never-downloads-a-torrent-file.md`).
 - **`page-badge.ts`** — The one translation point from qui's answers to a page badge. An answer it does not know gives no badge.
 - **`torrent-links.ts`** — Pure page helpers: link kinds, magnet parsing, sizes, and release-name scoring.
-- **`page-check-sites.ts`** — Per-site storage (automatic switch, name selector), the last pick, and the session flag for a name check that qui refused. Only the background writes the sites, one change at a time; pages send `set-automatic-site`, `set-name-selector`, or `remove-site`. The switch turns on only after the browser grants access to the site, and a site that loses access turns off.
+- **`page-check-sites.ts`** — Per-site storage (automatic switch, name selector), and the last pick. Only the background writes the sites, one change at a time; pages send `set-automatic-site`, `set-name-selector`, or `remove-site`. The switch turns on only after the browser grants access to the site, and a site that loses access turns off.
 
 ### Data Flow
 

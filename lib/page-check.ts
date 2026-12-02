@@ -24,11 +24,12 @@ export interface PageSummary {
   rows: number;
   checked: number;
   badges: number;
+  refused: boolean;
 }
 
 export type PickResult =
   | { ok: true; selector: string }
-  | { ok: false; reason: 'outside-row' | 'no-selector' | 'cancelled' };
+  | { ok: false; reason: 'no-rows' | 'outside-row' | 'no-selector' | 'cancelled' };
 
 export interface PageCheck {
   ready: Promise<PageSummary>;
@@ -240,18 +241,25 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   let firstError: unknown = null;
   let stopped = false;
 
+  function folderName(fileList: ParentNode): string | null {
+    const path = fileList.querySelector('.filelist_path');
+    return path ? textOf(path).replace(/^\/+|\/+$/g, '') || null : null;
+  }
+
   function fileListName(torrentId: string): Promise<string | null> {
     let name = fileListNames.get(torrentId);
     if (!name) {
-      name = fileListSlot(() => deps.fetchFileList(torrentId))
-        .then(async (response) => {
-          if (!response.ok) return null;
-          const template = document.createElement('template');
-          template.innerHTML = await response.text();
-          const path = template.content.querySelector('.filelist_path');
-          return path ? textOf(path).replace(/^\/+|\/+$/g, '') || null : null;
-        })
-        .catch(() => null);
+      const onPage = document.getElementById(`files_${torrentId}`);
+      name = onPage?.querySelector('.filelist_path')
+        ? Promise.resolve(folderName(onPage))
+        : fileListSlot(() => deps.fetchFileList(torrentId))
+          .then(async (response) => {
+            if (!response.ok) return null;
+            const template = document.createElement('template');
+            template.innerHTML = await response.text();
+            return folderName(template.content);
+          })
+          .catch(() => null);
       fileListNames.set(torrentId, name);
     }
     return name;
@@ -463,7 +471,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       firstPass = null;
       resolve(result.then(({ checked: count, badges }) => {
         if (firstError) throw firstError;
-        return { rows: rows.size, checked: count, badges };
+        return { rows: rows.size, checked: count, badges, refused: nameChecksRefused };
       }));
     }
     await result;
@@ -489,13 +497,14 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
 
   const initial = findRows(false);
   if (initial.length === 0 && firstPass) {
-    (firstPass as (result: Promise<PageSummary>) => void)(Promise.resolve({ rows: 0, checked: 0, badges: 0 }));
+    (firstPass as (result: Promise<PageSummary>) => void)(Promise.resolve({ rows: 0, checked: 0, badges: 0, refused: false }));
     firstPass = null;
   }
   for (const row of initial) near.observe(row.element);
   mutations.observe(document.body, { childList: true, subtree: true });
 
   function pick(): Promise<PickResult> {
+    if (rows.size === 0) return Promise.resolve({ ok: false, reason: 'no-rows' });
     return new Promise((resolve) => {
       const overlay = document.createElement('div');
       overlay.setAttribute(BADGE_ATTRIBUTE, 'pick');

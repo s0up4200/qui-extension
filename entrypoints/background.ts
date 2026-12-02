@@ -19,7 +19,6 @@ import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } fr
 import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
-  nameCheckRefused,
   PAGE_CHECK_SCRIPT_FILE,
   pageCheckSites,
   sitePattern,
@@ -303,9 +302,6 @@ const pages: PageDeps = {
         await registerAutomaticSites();
       }
     });
-  },
-  async nameCheckRefused(refused) {
-    if (await nameCheckRefused.getValue() !== refused) await nameCheckRefused.setValue(refused);
   },
   pageAdded,
 };
