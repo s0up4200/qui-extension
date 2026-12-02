@@ -6,7 +6,7 @@ import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
 import { createRequestHandlers, handleRequest, requestSender, type PageLink, type RequestDeps } from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
-import type { TargetView } from '../lib/click-targets';
+import type { ClickChoice, TargetView } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
 
 // The connection module keeps its settings in browser storage.
@@ -90,6 +90,8 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     nameSelector: unused,
     savePick: unused,
     clickTargets: async () => [],
+    clickChoices: async () => [],
+    openOtherPath: unused,
     setClickTargets: unused,
     addFromPage: unused,
     ...over,
@@ -260,30 +262,50 @@ describe('page clicks', () => {
   const tv: TargetView = { target: { instanceId: '1', category: 'tv' }, label: 'seedbox / tv', gone: false };
   const page = { tabId: 4, frameId: 2, url: 'https://tracker.test/torrents', contentScript: true };
 
+  const choices: ClickChoice[] = [
+    { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' },
+    { kind: 'add', target: 0, label: 'movies', instance: 'seedbox' },
+  ];
+
   function clicks(targets: TargetView[]) {
     const added: [PageLink, TargetView][] = [];
+    const opened: [PageLink, string][] = [];
     const asked: (string | undefined)[] = [];
     const { handlers, notices } = setup({
       pages: pages({
         nameSelector: async () => '',
-        clickTargets: async (pageUrl) => {
+        clickTargets: async () => targets,
+        clickChoices: async (pageUrl) => {
           asked.push(pageUrl);
-          return targets;
+          return choices;
         },
         addFromPage: async (link, target) => {
           added.push([link, target]);
         },
+        openOtherPath: async (link, instanceId) => {
+          opened.push([link, instanceId]);
+        },
       }),
     });
-    return { handlers, notices, added, asked };
+    return { handlers, notices, added, opened, asked };
   }
 
-  test('a page check starts with the labels of its site\'s click targets', async () => {
+  test('a page check starts with the click choices of its site', async () => {
     const { handlers, asked } = clicks([movies, tv]);
 
     expect(await handleRequest(handlers, { type: 'start-page-check' }, page))
-      .toMatchObject({ success: true, data: { clickTargets: ['seedbox / movies', 'seedbox / tv'] } });
+      .toMatchObject({ success: true, data: { clickChoices: choices } });
     expect(asked).toEqual(['https://tracker.test/torrents']);
+  });
+
+  test('"Other path…" from the chooser opens its window for the link of its tab', async () => {
+    const { handlers, opened } = clicks([movies]);
+
+    expect(await handleRequest(handlers, { type: 'open-other-path-from-page', linkUrl: 'https://tracker.test/dl/7', instanceId: '1' }, page))
+      .toEqual({ success: true, data: undefined });
+    expect(await handleRequest(handlers, { type: 'open-other-path-from-page', linkUrl: 'javascript:alert(1)', instanceId: '1' }, page))
+      .toMatchObject({ success: false });
+    expect(opened).toEqual([[{ tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' }, '1']]);
   });
 
   test('a click adds the link of its tab to the target that the page picked', async () => {
@@ -773,7 +795,7 @@ describe('remembered answers', () => {
     });
     const start = () => handleRequest(handlers, { type: 'start-page-check' }, { tabId: 1, url: 'https://list.test/torrents?page=2' });
 
-    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed', clickTargets: [] } });
+    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed', clickChoices: [] } });
     await handleRequest(handlers, { type: 'check-release', name });
     expect(await start()).toMatchObject({ data: { nameChecks: 'refused' } });
     instances = [];

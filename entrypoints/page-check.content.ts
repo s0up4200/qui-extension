@@ -4,13 +4,14 @@ import { sendToBackground } from '@/lib/messaging';
 import { startPageCheck, type PageSummary } from '@/lib/page-check';
 import { fileListAddress } from '@/lib/page-layouts';
 import { errorMessage, type RequestResult } from '@/lib/requests';
+import type { ClickChoice } from '@/lib/click-targets';
 
 export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: string };
 
 export type PageCheckMessage =
   | { type: 'page-check-added'; url: string }
   | { type: 'page-check-pick' }
-  | { type: 'page-check-targets'; labels: string[] };
+  | { type: 'page-check-targets'; choices: ClickChoice[] };
 
 export default defineContentScript({
   registration: 'runtime',
@@ -46,7 +47,7 @@ export default defineContentScript({
       if (message?.type === 'page-check-added') {
         check.recheckLink(message.url);
       } else if (message?.type === 'page-check-targets') {
-        check.setClickTargets(message.labels);
+        check.setClickChoices(message.choices);
       } else if (message?.type === 'page-check-pick') {
         sendResponse(true);
         void check.pick()

@@ -4,7 +4,7 @@ import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
-import type { ClickTarget, TargetView } from './click-targets';
+import type { ClickChoice, ClickTarget, TargetView } from './click-targets';
 import type { PickResult } from './page-check';
 import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
 import { commentSources } from './page-layouts';
@@ -26,6 +26,7 @@ export const CONTENT_SCRIPT_REQUESTS = [
   'open-cross-seed-from-page',
   'save-pick',
   'add-from-page',
+  'open-other-path-from-page',
 ] as const satisfies readonly RequestName[];
 
 export type ContentScriptRequest = (typeof CONTENT_SCRIPT_REQUESTS)[number];
@@ -60,6 +61,8 @@ export interface PageDeps {
   pageAdded(link: PageLink): Promise<void>;
   nameSelector(pageUrl: string | undefined): Promise<string>;
   clickTargets(pageUrl: string | undefined): Promise<TargetView[]>;
+  clickChoices(pageUrl: string | undefined): Promise<ClickChoice[]>;
+  openOtherPath(link: PageLink, instanceId: string): Promise<void>;
   setClickTargets(site: string, targets: ClickTarget[]): Promise<void>;
   addFromPage(link: PageLink, target: TargetView): Promise<void>;
   savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
@@ -222,15 +225,15 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'start-page-check': async (
       _params: object,
       sender: RequestSender = {},
-    ): Promise<{ nameSelector: string; nameChecks: NameChecks; clickTargets: string[] }> => {
-      const [nameSelector, instances, known, targets] = await Promise.all([
+    ): Promise<{ nameSelector: string; nameChecks: NameChecks; clickChoices: ClickChoice[] }> => {
+      const [nameSelector, instances, known, clickChoices] = await Promise.all([
         pages.nameSelector(sender.url),
         pages.instances(),
         answers.lookup().read([NAME_CHECKS_REFUSED]),
-        pages.clickTargets(sender.url),
+        pages.clickChoices(sender.url),
       ]);
       const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
-      return { nameSelector, nameChecks, clickTargets: targets.map((t) => t.label) };
+      return { nameSelector, nameChecks, clickChoices };
     },
     'add-from-page': async ({ linkUrl, target }: { linkUrl: string; target: number }, sender: RequestSender = {}) => {
       if (sender.tabId === undefined) throw new Error('A click must come from a tab');
@@ -243,6 +246,14 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
         throw new Error(message);
       }
       await pages.addFromPage({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, view);
+    },
+    'open-other-path-from-page': (
+      { linkUrl, instanceId }: { linkUrl: string; instanceId: string },
+      sender: RequestSender = {},
+    ) => {
+      if (sender.tabId === undefined) throw new Error('A click must come from a tab');
+      if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
+      return pages.openOtherPath({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, instanceId);
     },
     'set-click-targets': ({ site, targets }: { site: string; targets: ClickTarget[] }) => pages.setClickTargets(site, targets),
     'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),

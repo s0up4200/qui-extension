@@ -19,7 +19,7 @@ import {
 import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } from '@/lib/messaging';
 import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
-import { targetViews, type TargetView } from '@/lib/click-targets';
+import { clickChoices, targetViews, type ClickChoice, type TargetView } from '@/lib/click-targets';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
   lastPick,
@@ -43,6 +43,8 @@ import {
   skipRecheck,
   crossSeedPending,
   oneTimePathPending,
+  crossSeedMenuPosition,
+  otherPathMenuPosition,
   enabledInstances,
   enabledInstanceList,
   pageMatches,
@@ -185,19 +187,12 @@ async function openCrossSeedPicker(link: () => PageLink, linkUrl: string, instan
   }
 }
 
-async function openOneTimePathWindow(
-  info: Browser.contextMenus.OnClickData,
-  tab: Browser.tabs.Tab | undefined,
-  instanceId: string,
-): Promise<void> {
-  const url = info.linkUrl!;
+async function openOneTimePathWindow(url: string, page: PageLink | undefined, instanceId: string): Promise<void> {
   try {
-    // prepare claims the slot before its first await, so call it before any other lookup.
-    // The .torrent file is read now, because only the click grants access to the page.
     const pending = await pendingOneTimePath.prepare(async () => {
-      const page = tabLink(info, tab);
+      if (!url.startsWith('magnet:') && !page) throw new Error('No tab context for fetching torrent');
       const [torrent, instanceName] = await Promise.all([
-        url.startsWith('magnet:') ? url : fetchTorrentFromTab(clickedLink(info, tab)),
+        url.startsWith('magnet:') ? url : fetchTorrentFromTab(page!),
         instanceNameOf(instanceId),
       ]);
       return { instanceId, instanceName, torrentName: torrentName(torrent), torrent, page };
@@ -277,10 +272,27 @@ async function siteTargets(site: string | null): Promise<TargetView[]> {
   return targetViews(settings.clickTargets, cache, enabledInstanceList(cache.instances, enabled));
 }
 
+async function siteChoices(site: string | null): Promise<ClickChoice[]> {
+  const [views, cache, enabled, crossSeed, otherPath] = await Promise.all([
+    siteTargets(site),
+    cachedData.getValue(),
+    enabledInstances.getValue(),
+    crossSeedMenuPosition.getValue(),
+    otherPathMenuPosition.getValue(),
+  ]);
+  return clickChoices(views, { 'cross-seed': crossSeed, 'other-path': otherPath }, enabledInstanceList(cache.instances, enabled));
+}
+
 async function pushClickTargets(site: string): Promise<void> {
-  const message: PageCheckMessage = { type: 'page-check-targets', labels: (await siteTargets(site)).map((t) => t.label) };
+  const message: PageCheckMessage = { type: 'page-check-targets', choices: await siteChoices(site) };
   const tabs = await browser.tabs.query({ url: sitePattern(site) });
   await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
+}
+
+function pushToAutomaticSites(): void {
+  pageCheckSites.getValue()
+    .then((sites) => Promise.allSettled(Object.entries(sites).filter(([, s]) => s.automatic).map(([site]) => pushClickTargets(site))))
+    .catch((err) => console.error('Could not send the click targets to the automatic sites:', err));
 }
 
 async function turnOffSite(site: string): Promise<void> {
@@ -336,6 +348,12 @@ const pages: PageDeps = {
   pageAdded,
   clickTargets(pageUrl) {
     return siteTargets(siteOf(pageUrl));
+  },
+  clickChoices(pageUrl) {
+    return siteChoices(siteOf(pageUrl));
+  },
+  openOtherPath(link, instanceId) {
+    return openOneTimePathWindow(link.linkUrl, link, instanceId);
   },
   setClickTargets(site, targets) {
     return oneSiteChangeAtATime(async () => {
@@ -399,7 +417,7 @@ export default defineBackground(() => {
     if (parsed.action === 'cross-seed') {
       await openCrossSeedPicker(() => clickedLink(info, tab), info.linkUrl, parsed.instanceId);
     } else if (parsed.action === 'other-path') {
-      await openOneTimePathWindow(info, tab, parsed.instanceId);
+      await openOneTimePathWindow(info.linkUrl, tabLink(info, tab), parsed.instanceId);
     } else {
       await addLink(info.linkUrl, tabLink(info, tab), parsed.instanceId, parsed.category, parsed.savePath);
     }
@@ -423,6 +441,9 @@ export default defineBackground(() => {
   // --- storage.onChanged: rebuild menus when menu settings change ---
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local' && changes['enabledInstances']) answers.clear().catch(() => {});
+    if (areaName === 'local' && (changes['enabledInstances'] || changes['crossSeedMenuPosition'] || changes['otherPathMenuPosition'])) {
+      pushToAutomaticSites();
+    }
     if (
       areaName === 'local'
       && (

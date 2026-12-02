@@ -1,3 +1,4 @@
+import type { ClickChoice } from './click-targets';
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
 import type { BackgroundRequest, ContentScriptRequest, NameChecks, RequestResult } from './requests';
 import { folderName, placeBadge, readLayout } from './page-layouts';
@@ -16,7 +17,7 @@ export interface PageCheckDeps {
   fetchFileList(torrentId: string): Promise<Response>;
   nameSelector: string;
   nameChecks: NameChecks;
-  clickTargets: string[];
+  clickChoices: ClickChoice[];
   wait(ms: number): Promise<void>;
   watchNear(onNear: (rows: Element[]) => Promise<void>): NearWatcher;
   every(ms: number, tick: () => void): () => void;
@@ -37,7 +38,7 @@ export interface PageCheck {
   ready: Promise<PageSummary>;
   recheckLink(url: string): void;
   pick(): Promise<PickResult>;
-  setClickTargets(labels: string[]): void;
+  setClickChoices(choices: ClickChoice[]): void;
   stop(): void;
 }
 
@@ -125,6 +126,8 @@ div {
   font: 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
 }
 p { margin: 2px 6px 4px; color: #a0a0ab; font-size: 11px; }
+p.group { margin-top: 6px; color: #ececf1; font-weight: 600; }
+hr { margin: 4px 2px; border: 0; border-top: 1px solid #3a3a42; }
 button {
   all: unset; display: flex; gap: 8px; box-sizing: border-box; width: 100%; padding: 4px 6px; border-radius: 4px; cursor: pointer;
 }
@@ -223,7 +226,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   let nameChecks = deps.nameChecks;
   let firstError: unknown = null;
   let stopped = false;
-  let clickTargets = deps.clickTargets;
+  let clickChoices = deps.clickChoices;
   const clicking = new WeakSet<TorrentRow>();
   let panel: Panel | null = null;
   const timers = new Set<() => void>();
@@ -654,16 +657,16 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return shown;
   }
 
-  function choose(link: Element): Promise<number | null> {
+  function choose(link: Element, offered: ClickChoice[]): Promise<ClickChoice | null> {
     return new Promise((resolve) => {
-      let picked: number | null = null;
+      let picked: ClickChoice | null = null;
       const onKey = (event: KeyboardEvent) => {
         if (!event.isTrusted) return;
         const index = Number(event.key) - 1;
-        if (event.key !== 'Escape' && !(Number.isInteger(index) && index >= 0 && index < clickTargets.length)) return;
+        if (event.key !== 'Escape' && !(Number.isInteger(index) && index >= 0 && index < offered.length)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        pick(event.key === 'Escape' ? null : index);
+        pick(event.key === 'Escape' ? null : offered[index]!);
       };
       const onOutside = (event: MouseEvent) => {
         if (!event.composedPath().includes(shown.root.host)) pick(null);
@@ -673,29 +676,39 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         document.removeEventListener('click', onOutside, true);
         resolve(picked);
       });
-      const pick = (index: number | null) => {
-        picked = index;
+      const pick = (choice: ClickChoice | null) => {
+        picked = choice;
         shown.close();
       };
       const box = document.createElement('div');
       box.setAttribute('role', 'menu');
       const title = document.createElement('p');
-      title.textContent = 'Add to qui';
+      title.textContent = 'qui';
       box.append(title);
-      clickTargets.forEach((label, index) => {
+      const grouped = new Set(offered.map((choice) => choice.instance)).size > 1;
+      offered.forEach((choice, index) => {
+        const before = offered[index - 1];
+        if (grouped && choice.instance !== before?.instance) {
+          const heading = document.createElement('p');
+          heading.className = 'group';
+          heading.textContent = choice.instance;
+          box.append(heading);
+        } else if (before && (before.kind === 'add') !== (choice.kind === 'add')) {
+          box.append(document.createElement('hr'));
+        }
         const button = document.createElement('button');
         button.type = 'button';
         button.setAttribute('role', 'menuitem');
         const key = document.createElement('kbd');
         key.textContent = index < 9 ? String(index + 1) : '';
         const name = document.createElement('span');
-        name.textContent = label;
+        name.textContent = choice.label;
         button.append(key, name);
         button.addEventListener('click', (event) => {
           if (!event.isTrusted) return;
           event.preventDefault();
           event.stopPropagation();
-          pick(index);
+          pick(choice);
         });
         box.append(button);
       });
@@ -731,15 +744,28 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       await action();
       return;
     }
-    if (clickTargets.length === 0) return;
-    const target = clickTargets.length === 1 ? 0 : await choose(link);
-    if (target === null || stopped) return;
-    await deps.send({ type: 'add-from-page', linkUrl, target });
+    const offered = clickChoices.filter((choice) => choice.kind !== 'cross-seed' || !linkUrl.startsWith('magnet:'));
+    const adds = offered.filter((choice) => choice.kind === 'add');
+    if (adds.length === 0) return;
+    const choice = adds.length === 1 ? adds[0]! : await choose(link, offered);
+    if (!choice || stopped) return;
+    switch (choice.kind) {
+      case 'add':
+        return void await deps.send({ type: 'add-from-page', linkUrl, target: choice.target });
+      case 'cross-seed':
+        return void await deps.send({ type: 'open-cross-seed-from-page', linkUrl, instanceId: choice.instanceId });
+      case 'other-path':
+        return void await deps.send({ type: 'open-other-path-from-page', linkUrl, instanceId: choice.instanceId });
+      default: {
+        const unhandled: never = choice;
+        return unhandled;
+      }
+    }
   }
 
   function clickedDownload(event: MouseEvent): { row: TorrentRow; link: HTMLAnchorElement } | null {
     if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return null;
-    if (stopped || endPick || clickTargets.length === 0) return null;
+    if (stopped || endPick || !clickChoices.some((choice) => choice.kind === 'add')) return null;
     const path = event.composedPath();
     if (path.some((node) => isOurs(node as Node))) return null;
     const link = path.find((node): node is HTMLAnchorElement => node instanceof view.HTMLAnchorElement && node.hasAttribute('href'));
@@ -777,8 +803,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       });
     },
     pick,
-    setClickTargets(labels) {
-      clickTargets = labels;
+    setClickChoices(choices) {
+      clickChoices = choices;
       panel?.close();
     },
     stop() {

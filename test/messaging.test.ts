@@ -49,6 +49,8 @@ test('a page request reaches its handler in the background and keeps the error k
       removeSite: unused,
       pageAdded: unused,
       clickTargets: unused,
+      clickChoices: unused,
+      openOtherPath: unused,
       setClickTargets: unused,
       addFromPage: unused,
       nameSelector: unused,

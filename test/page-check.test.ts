@@ -5,6 +5,7 @@ import type { PageBadge } from '../lib/page-badge';
 import { badgeRoot, nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
 import { fileListAddress } from '../lib/page-layouts';
 import type { NameChecks, ReleaseCheck } from '../lib/requests';
+import type { ClickChoice } from '../lib/click-targets';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
@@ -35,8 +36,14 @@ interface Answers {
   nameChecks?: NameChecks;
   onFileList?: () => void;
   fileListsUnreachable?: boolean;
-  clickTargets?: string[];
+  clickChoices?: ClickChoice[];
 }
+
+const adds = (...labels: string[]): ClickChoice[] =>
+  labels.map((label, target) => ({ kind: 'add', target, label, instance: 'seedbox' }));
+const action = (kind: 'cross-seed' | 'other-path'): ClickChoice => ({
+  kind, instanceId: '1', label: kind === 'cross-seed' ? 'Cross-seed in qui' : 'Other path…', instance: 'seedbox',
+});
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -101,7 +108,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     fetchFileList,
     nameSelector,
     nameChecks: answers.nameChecks ?? 'allowed',
-    clickTargets: answers.clickTargets ?? [],
+    clickChoices: answers.clickChoices ?? [],
     async wait() {
       await new Promise((resolve) => setTimeout(resolve, 0));
       waits++;
@@ -570,7 +577,7 @@ describe('clicks on a site with click targets', () => {
   const answers: Answers = {
     hashes: { [SHOW_HASH]: have(SHOW_HASH, SHOW) },
     names: { [MOVIE]: release(MOVIE, true) },
-    clickTargets: ['movies'],
+    clickChoices: adds('movies'),
   };
 
   async function checkedPage(over: Partial<Answers> = {}) {
@@ -619,13 +626,13 @@ describe('clicks on a site with click targets', () => {
   });
 
   test('without click targets, a click goes to the browser, and targets from the background apply at once', async () => {
-    const page = await checkedPage({ clickTargets: [] });
+    const page = await checkedPage({ clickChoices: [] });
 
     expect(page.clickLink(URL_103)).toBe(false);
-    page.check.setClickTargets(['tv']);
+    page.check.setClickChoices(adds('tv'));
     expect(page.clickLink(URL_103)).toBe(true);
     await page.settled();
-    page.check.setClickTargets([]);
+    page.check.setClickChoices([]);
     expect(page.clickLink(URL_103)).toBe(false);
 
     expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
@@ -645,7 +652,7 @@ describe('clicks on a site with click targets', () => {
   });
 
   test('with two targets, a chooser at the link picks one by click or by number key, and Escape or a click elsewhere adds nothing', async () => {
-    const page = await checkedPage({ clickTargets: ['movies', 'tv'] });
+    const page = await checkedPage({ clickChoices: adds('movies', 'tv') });
 
     page.clickLink(URL_103);
     await page.settled();
@@ -670,6 +677,36 @@ describe('clicks on a site with click targets', () => {
       { type: 'add-from-page', linkUrl: URL_103, target: 1 },
       { type: 'add-from-page', linkUrl: URL_103, target: 0 },
     ]);
+  });
+
+  test('the chooser lists "Cross-seed in qui" and "Other path…" where the menu has them, and runs them', async () => {
+    const page = await checkedPage({ clickChoices: [action('cross-seed'), ...adds('movies', 'tv'), action('other-path')] });
+
+    page.clickLink(URL_103);
+    await page.settled();
+    expect(page.panel()?.choices).toEqual(['Cross-seed in qui', 'movies', 'tv', 'Other path…']);
+    page.press('1');
+    await page.settled();
+    page.clickLink(MAGNET_103);
+    await page.settled();
+    expect(page.panel()?.choices).toEqual(['movies', 'tv', 'Other path…']);
+    page.press('3');
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'open-cross-seed-from-page', linkUrl: URL_103, instanceId: '1' },
+      { type: 'open-other-path-from-page', linkUrl: MAGNET_103, instanceId: '1' },
+    ]);
+  });
+
+  test('with one target, the click adds at once, also when the menu has actions', async () => {
+    const page = await checkedPage({ clickChoices: [action('cross-seed'), ...adds('movies')] });
+
+    page.clickLink(URL_103);
+    await page.settled();
+
+    expect(page.panel()).toBeNull();
+    expect(page.sent).toEqual([{ type: 'add-from-page', linkUrl: URL_103, target: 0 }]);
   });
 
   test('a second click while the first runs adds once', async () => {
