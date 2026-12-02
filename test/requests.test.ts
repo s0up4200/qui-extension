@@ -261,8 +261,8 @@ describe('page clicks', () => {
   const link = { tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' };
   const crossSeed: ClickChoice = { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' };
   const otherPath: ClickChoice = { kind: 'other-path', instanceId: '1', label: 'Other path…', instance: 'seedbox' };
-  const add = (category: string, gone = false): ClickChoice =>
-    ({ kind: 'add', target: { instanceId: '1', category }, gone, label: category, instance: 'seedbox' });
+  const add = (category: string, gone = false, instanceId = '1'): ClickChoice =>
+    ({ kind: 'add', target: { instanceId, category }, gone, label: category, instance: 'seedbox' });
 
   function clicks(choices: ClickChoice[]) {
     const done: unknown[][] = [];
@@ -296,8 +296,7 @@ describe('page clicks', () => {
   test('a click choice runs for the link of its tab, with the instance and category that the site has', async () => {
     const { choose, done, asked } = clicks([crossSeed, add('movies'), add('tv'), otherPath]);
 
-    const tv = add('tv');
-    const smuggled = { ...tv, target: { ...(tv.kind === 'add' && tv.target), savePath: '/elsewhere' } } as ClickChoice;
+    const smuggled = { ...add('tv'), target: { instanceId: '1', category: 'tv', savePath: '/elsewhere' } } as unknown as ClickChoice;
     for (const choice of [smuggled, crossSeed, otherPath]) {
       expect(await choose({ ...choice, label: 'Anything the page says', instance: 'evil' })).toEqual({ success: true, data: undefined });
     }
@@ -313,7 +312,7 @@ describe('page clicks', () => {
   test('a choice the site does not have runs nothing, and the notice asks for a new click', async () => {
     const { choose, done, notices } = clicks([add('movies')]);
 
-    for (const choice of [add('tv'), { ...add('movies'), target: { instanceId: '2', category: 'movies' } }, crossSeed, otherPath]) {
+    for (const choice of [add('tv'), add('movies', false, '2'), crossSeed, otherPath]) {
       expect(await choose(choice)).toMatchObject({ success: false });
     }
 
