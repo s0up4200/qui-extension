@@ -3,8 +3,8 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { sendToBackground } from '@/lib/messaging';
 import { startPageCheck, type PageSummary } from '@/lib/page-check';
 import { fileListAddress } from '@/lib/page-layouts';
-import { lastPick, siteOf, siteSettings } from '@/lib/page-check-sites';
-import { errorMessage } from '@/lib/requests';
+import { lastPick, siteOf } from '@/lib/page-check-sites';
+import { errorMessage, type RequestResult } from '@/lib/requests';
 
 export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: string };
 
@@ -12,14 +12,21 @@ export type PageCheckMessage = { type: 'page-check-added'; url: string } | { typ
 
 export default defineContentScript({
   registration: 'runtime',
+  noScriptStartedPostMessage: true,
   async main(ctx): Promise<PageCheckRun> {
     const site = siteOf(location.href);
-    const { nameSelector } = site ? await siteSettings(site) : { nameSelector: '' };
+    let start: RequestResult<'start-page-check'>;
+    try {
+      start = await sendToBackground({ type: 'start-page-check' });
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
     const check = startPageCheck({
       document,
       send: sendToBackground,
       fetchFileList: (torrentId) => fetch(fileListAddress(location.href, torrentId), { credentials: 'include' }),
-      nameSelector,
+      ...start,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       watchNear(onNear) {
         const observer = new IntersectionObserver((entries) => {
           const near = entries.filter((e) => e.isIntersecting).map((e) => e.target);

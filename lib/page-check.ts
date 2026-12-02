@@ -1,5 +1,5 @@
 import { NONE, type PageBadge, type ShownBadge } from './page-badge';
-import type { BackgroundRequest, RequestResult } from './requests';
+import type { BackgroundRequest, NameChecks, RequestResult } from './requests';
 import { folderName, placeBadge, readLayout } from './page-layouts';
 import type { Magnet, PageSize } from './torrent-links';
 
@@ -17,6 +17,8 @@ export interface PageCheckDeps {
   send: SendToBackground;
   fetchFileList(torrentId: string): Promise<Response>;
   nameSelector: string;
+  nameChecks: NameChecks;
+  wait(ms: number): Promise<void>;
   watchNear(onNear: (rows: Element[]) => Promise<void>): NearWatcher;
   every(ms: number, tick: () => void): () => void;
 }
@@ -60,7 +62,8 @@ interface ReleaseQuery {
 }
 
 const NAME_CHECKS_AT_ONCE = 6;
-const FILE_LISTS_AT_ONCE = 2;
+const FILE_LISTS_PER_PAGE = 20;
+const FILE_LIST_GAP_MS = 500;
 const ADDED_RECHECKS = 5;
 const RECHECK_MS = 60_000;
 const ADDED_SETTLE_MS = 4_000;
@@ -184,9 +187,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   const fileListNames = new Map<string, Promise<string | null>>();
   const pending = new Set<TorrentRow>();
   const nameCheckSlot = limiter(NAME_CHECKS_AT_ONCE);
-  const fileListSlot = limiter(FILE_LISTS_AT_ONCE);
+  const fileListSlot = limiter(1);
+  let fileListsLeft = FILE_LISTS_PER_PAGE;
   let stopRechecks: (() => void) | null = null;
-  let nameChecksRefused = false;
+  let nameChecks = deps.nameChecks;
   let firstError: unknown = null;
   let stopped = false;
   const timers = new Set<() => void>();
@@ -200,20 +204,30 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return stopTimer;
   }
 
+  async function fetchFolderName(torrentId: string): Promise<string | null> {
+    const blocked = () => stopped || nameChecks !== 'allowed' || fileListsLeft === 0;
+    if (blocked()) return null;
+    if (fileListsLeft < FILE_LISTS_PER_PAGE) await deps.wait(FILE_LIST_GAP_MS);
+    if (blocked()) return null;
+    fileListsLeft--;
+    try {
+      const response = await deps.fetchFileList(torrentId);
+      const template = document.createElement('template');
+      if (response.ok) template.innerHTML = await response.text();
+      const name = folderName(template.content);
+      if (name === undefined) fileListsLeft = 0;
+      return name ?? null;
+    } catch {
+      fileListsLeft = 0;
+      return null;
+    }
+  }
+
   function fileListName(torrentId: string): Promise<string | null> {
     let name = fileListNames.get(torrentId);
     if (!name) {
       const onPage = layout.folderOnPage(torrentId);
-      name = onPage !== undefined
-        ? Promise.resolve(onPage)
-        : fileListSlot(() => deps.fetchFileList(torrentId))
-          .then(async (response) => {
-            if (!response.ok) return null;
-            const template = document.createElement('template');
-            template.innerHTML = await response.text();
-            return folderName(template.content);
-          })
-          .catch(() => null);
+      name = onPage !== undefined ? Promise.resolve(onPage) : fileListSlot(() => fetchFolderName(torrentId));
       fileListNames.set(torrentId, name);
     }
     return name;
@@ -286,7 +300,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       button.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        click().catch(() => {});
+        button.disabled = true;
+        click().catch(() => {}).finally(() => {
+          button.disabled = false;
+        });
       });
     } else {
       button.disabled = true;
@@ -334,7 +351,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     let badge = releaseBadges.get(key);
     if (!badge) {
       badge = nameCheckSlot(() => deps.send({ type: 'check-release', ...query, ...(recheck && { fresh: true }) })).then((answer) => {
-        if (answer.refused) nameChecksRefused = true;
+        if (answer.refused) nameChecks = 'refused';
         return answer.badge;
       });
       releaseBadges.set(key, badge);
@@ -344,9 +361,9 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
   }
 
   async function nameAnswer(row: TorrentRow, recheck: boolean): Promise<PageBadge> {
-    if (nameChecksRefused) return NONE;
+    if (nameChecks !== 'allowed') return NONE;
     const query = await releaseQuery(row);
-    if (!query || nameChecksRefused) return NONE;
+    if (!query || nameChecks !== 'allowed') return NONE;
     return nameBadge(row, query, recheck);
   }
 
@@ -438,7 +455,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
       firstPass = null;
       resolve(result.then(({ checked: count, badges }) => {
         if (firstError) throw firstError;
-        return { rows: rows.size, checked: count, badges, refused: nameChecksRefused };
+        return { rows: rows.size, checked: count, badges, refused: nameChecks === 'refused' };
       }));
     }
     await result;

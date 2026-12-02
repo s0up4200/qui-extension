@@ -4,7 +4,7 @@ import { Window } from 'happy-dom';
 import type { PageBadge } from '../lib/page-badge';
 import { nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
 import { fileListAddress } from '../lib/page-layouts';
-import type { ReleaseCheck } from '../lib/requests';
+import type { NameChecks, ReleaseCheck } from '../lib/requests';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
@@ -31,6 +31,9 @@ interface Answers {
   sources?: Record<string, PageBadge>;
   failBackground?: string;
   held?: Promise<void>;
+  nameChecks?: NameChecks;
+  onFileList?: () => void;
+  fileListsUnreachable?: boolean;
 }
 
 const originalFetch = globalThis.fetch;
@@ -40,7 +43,7 @@ afterEach(() => {
 
 function load(page: string, url: string, answers: Answers, nameSelector = '') {
   const window = new Window({ url });
-  window.document.write(samplePage(page));
+  window.document.write(page.startsWith('<') ? page : samplePage(page));
   const document = window.document as unknown as Document;
   const requests: string[] = [];
   const sent: { type: string; [key: string]: unknown }[] = [];
@@ -76,8 +79,13 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     }
   }) as PageCheckDeps['send'];
 
+  let waits = 0;
+  const waitsBeforeFileList: number[] = [];
   const fetchFileList: PageCheckDeps['fetchFileList'] = async (id) => {
     requests.push(fileListAddress(url, id));
+    waitsBeforeFileList.push(waits);
+    answers.onFileList?.();
+    if (answers.fileListsUnreachable) throw new TypeError('Failed to fetch');
     const body = answers.fileLists?.[id];
     return body === undefined ? new Response('error', { status: 500 }) : new Response(body);
   };
@@ -89,6 +97,11 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     send,
     fetchFileList,
     nameSelector,
+    nameChecks: answers.nameChecks ?? 'allowed',
+    async wait() {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      waits++;
+    },
     watchNear(onNear) {
       let queued: Element[] = [];
       return {
@@ -140,7 +153,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     host.shadowRoot!.querySelector('button')!.click();
   }
 
-  return { window, document, check, requests, sent, settled, badges, click, ticks };
+  return { window, document, check, requests, sent, settled, badges, click, ticks, waitsBeforeFileList };
 }
 
 function expectOnlyAllowedRequests(requests: string[]) {
@@ -196,6 +209,23 @@ describe('a numbered list with magnets', () => {
 
     expect(page.sent).toEqual([
       { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
+    ]);
+  });
+
+  test('a second click while the first request runs sends nothing, and the badge works again after it', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('102');
+    page.click('102');
+    await page.settled();
+    page.click('102');
+
+    expect(page.sent).toEqual([
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
       { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
     ]);
   });
@@ -703,6 +733,75 @@ describe('an album page with file lists', () => {
     ]);
     expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
     expectOnlyAllowedRequests(page.requests);
+  });
+
+  const fileLists = () => page.requests.filter((r) => FILE_LIST.test(r));
+  let page: ReturnType<typeof load>;
+
+  test('stops fetching file lists after an answer that is not a file list', async () => {
+    const list = samplePage('filelist-1001.html');
+    for (const answers of <Answers[]>[
+      { fileLists: { 1002: list, 1003: list } },
+      { fileLists: { 1001: '<html><body><form action="login.php"></form></body></html>', 1002: list, 1003: list } },
+      { fileLists: { 1001: list, 1002: list, 1003: list }, fileListsUnreachable: true },
+    ]) {
+      page = load('album.html', 'https://album.test/torrents.php?id=55', answers);
+      await page.check.ready;
+      await page.settled();
+
+      expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
+    }
+  });
+
+  test('fetches at most 20 file lists on a page, one at a time, with a pause before each after the first', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => `<tr id="torrent${3001 + i}"><td>
+      <span>[ <a href="torrents.php?action=download&amp;id=${3001 + i}">DL</a> ]</span> &raquo; <a href="#">FLAC / Lossless / WEB</a>
+      </td><td>412.73 MB</td></tr>`).join('');
+    const list = samplePage('filelist-1001.html');
+    page = load(`<!DOCTYPE html><html><body><table>${rows}</table></body></html>`, 'https://album.test/torrents.php?id=55', {
+      fileLists: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [3001 + i, list])),
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(fileLists()).toHaveLength(20);
+    expect(page.waitsBeforeFileList).toEqual(Array.from({ length: 20 }, (_, i) => i));
+  });
+
+  test('fetches no file list when qui refuses name checks or no instance is enabled', async () => {
+    for (const nameChecks of ['refused', 'no-instances'] as const) {
+      page = load('album.html', 'https://album.test/torrents.php?id=55', {
+        fileLists: { 1001: samplePage('filelist-1001.html') },
+        nameChecks,
+      });
+
+      expect(await page.check.ready).toMatchObject({ refused: nameChecks === 'refused' });
+      await page.settled();
+      expect(fileLists()).toEqual([]);
+      expect(page.sent.map((r) => r.type)).toEqual(['check-sources']);
+    }
+  });
+
+  test('a refused name check stops the file lists still waiting', async () => {
+    page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html'), 1003: samplePage('filelist-1001.html') },
+      names: { [FOLDER]: { badge: { kind: 'none' }, refused: true } },
+    });
+
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+    expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
+  });
+
+  test('stop ends the file lists still waiting', async () => {
+    page = load('album.html', 'https://album.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('filelist-1001.html'), 1002: samplePage('filelist-1002.html'), 1003: samplePage('filelist-1001.html') },
+      onFileList: () => page.check.stop(),
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(fileLists()).toEqual(['https://album.test/torrents.php?action=filelist&id=1001']);
   });
 
   test('reads a file list that is already on the page, and fetches only the others', async () => {

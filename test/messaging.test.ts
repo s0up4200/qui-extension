@@ -48,6 +48,7 @@ test('a page request reaches its handler in the background and keeps the error k
       setNameSelector: unused,
       removeSite: unused,
       pageAdded: unused,
+      nameSelector: unused,
     },
     answers: unusedCache,
   } satisfies RequestDeps));

@@ -50,6 +50,9 @@ const NAME_CANDIDATES = 'a, [class*="name"], [class*="title"]';
 const STATED_NAME = 'data-releasename';
 const EXACT_SIZE = /^([\d,.\s]+) bytes$/;
 const SIZE_LABEL = /^size:?$/i;
+const TORRENT_NUMBER = /^\d{1,15}$/;
+const FILE_TABLE = '.filelist_table';
+const FOLDER_PATH = '.filelist_path';
 
 export function textOf(element: Element): string {
   return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -83,9 +86,11 @@ const NUMBERED: Shape = {
 };
 
 const ALBUM: Shape = {
-  download: (url) => url.pathname.endsWith('/torrents.php')
+  download: (url, page) => url.hostname === page.hostname
+    && url.pathname.endsWith('/torrents.php')
     && url.searchParams.get('action') === 'download'
-    && !!url.searchParams.get('id'),
+    && TORRENT_NUMBER.test(url.searchParams.get('id') ?? '')
+    && !url.searchParams.has('usetoken'),
   details: isAlbumPage,
   fileListId: (download, page) => isAlbumPage(page) ? download.searchParams.get('id') ?? undefined : undefined,
   torrentId: (download) => download.searchParams.get('id') ?? undefined,
@@ -123,7 +128,7 @@ function hrefOf(element: Element, page: URL): URL | null {
 }
 
 function sourceOf(url: URL, id: string | undefined): string | undefined {
-  return id && /^\d{1,15}$/.test(id) ? torrentSource(url, id) : undefined;
+  return id && TORRENT_NUMBER.test(id) ? torrentSource(url, id) : undefined;
 }
 
 const COMMENT_URL = /https?:\/\/[^\s<>"'\]]+/gi;
@@ -180,13 +185,10 @@ function labelledSize(document: Document): PageSize | undefined {
   return undefined;
 }
 
-function folderPath(fileList: ParentNode): Element | null {
-  return fileList.querySelector('.filelist_path');
-}
-
-export function folderName(fileList: ParentNode): string | null {
-  const path = folderPath(fileList);
-  return path ? textOf(path).replace(/^\/+|\/+$/g, '') || null : null;
+export function folderName(fileList: ParentNode): string | null | undefined {
+  const path = fileList.querySelector(FOLDER_PATH);
+  if (path) return textOf(path).replace(/^\/+|\/+$/g, '') || null;
+  return fileList.querySelector(FILE_TABLE) ? null : undefined;
 }
 
 export function fileListAddress(pageUrl: string, torrentId: string): string {
@@ -312,7 +314,7 @@ export function readLayout(document: Document): PageLayout {
 
     folderOnPage(torrentId) {
       const fileList = document.getElementById(`files_${torrentId}`);
-      return fileList && folderPath(fileList) ? folderName(fileList) : undefined;
+      return fileList ? folderName(fileList) : undefined;
     },
   };
 }

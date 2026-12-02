@@ -86,6 +86,7 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     setNameSelector: unused,
     removeSite: unused,
     pageAdded: async () => {},
+    nameSelector: unused,
     ...over,
   };
 }
@@ -646,6 +647,30 @@ describe('remembered answers', () => {
     await handleRequest(handlers, { type: 'check-release', name });
 
     expect(calls).toEqual(['release', 'release']);
+  });
+
+  test('a page check starts with the name selector of its site, and knows when name checks cannot run', async () => {
+    let instances = [{ id: '1', name: 'seedbox' }];
+    let status = 403;
+    const { handlers, answers } = setup({
+      qui: qui({ checkRelease: async () => ({ status, body: status === 200 ? found : null }) }),
+      pages: pages({
+        instances: async () => instances,
+        nameSelector: async (pageUrl) => pageUrl === 'https://list.test/torrents?page=2' ? 'td.name a' : '',
+      }),
+    });
+    const start = () => handleRequest(handlers, { type: 'start-page-check' }, { tabId: 1, url: 'https://list.test/torrents?page=2' });
+
+    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed' } });
+    await handleRequest(handlers, { type: 'check-release', name });
+    expect(await start()).toMatchObject({ data: { nameChecks: 'refused' } });
+    instances = [];
+    expect(await start()).toMatchObject({ data: { nameChecks: 'no-instances' } });
+    instances = [{ id: '1', name: 'seedbox' }];
+    status = 200;
+    await answers.clear();
+    await handleRequest(handlers, { type: 'check-release', name });
+    expect(await start()).toMatchObject({ data: { nameChecks: 'allowed' } });
   });
 
   test('a hash check asks only for the hashes that it has no answer for', async () => {

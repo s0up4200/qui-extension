@@ -11,6 +11,7 @@ import { splitSource, type PageSize } from './torrent-links';
 export interface RequestSender {
   tabId?: number;
   frameId?: number;
+  url?: string;
 }
 
 export interface PageLink {
@@ -29,12 +30,17 @@ export interface PageDeps {
   setNameSelector(site: string, nameSelector: string): Promise<void>;
   removeSite(site: string): Promise<void>;
   pageAdded(link: PageLink): Promise<void>;
+  nameSelector(pageUrl: string | undefined): Promise<string>;
 }
 
 export interface ReleaseCheck {
   badge: PageBadge;
   refused: boolean;
 }
+
+export type NameChecks = 'allowed' | 'refused' | 'no-instances';
+
+const NAME_CHECKS_REFUSED = 'name-checks-refused';
 
 export interface RequestDeps {
   qui: Pick<typeof api, 'getInstances' | 'checkDuplicates' | 'checkRelease' | 'findTorrentsBySource' | 'searchTorrents' | 'getTorrentsByHash' | 'supportsPathAutocomplete' | 'listDirectories'>;
@@ -175,8 +181,17 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       if (instances.length === 0) return { badge: NONE, refused: false };
       const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
-      if (!check.refused) await lookup.write([[key, check.badge]]);
+      await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
       return check;
+    },
+    'start-page-check': async (_params: object, sender: RequestSender = {}): Promise<{ nameSelector: string; nameChecks: NameChecks }> => {
+      const [nameSelector, instances, known] = await Promise.all([
+        pages.nameSelector(sender.url),
+        pages.instances(),
+        answers.lookup().read([NAME_CHECKS_REFUSED]),
+      ]);
+      const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
+      return { nameSelector, nameChecks };
     },
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);

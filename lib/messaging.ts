@@ -33,7 +33,7 @@ export async function sendToBackground<K extends RequestName>(request: Backgroun
 /** Answers each background request in the background. */
 export function listenForRequests(handlers: RequestHandlers): void {
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    handleRequest(handlers, message, { tabId: sender.tab?.id, frameId: sender.frameId }).then(sendResponse);
+    handleRequest(handlers, message, { tabId: sender.tab?.id, frameId: sender.frameId, url: sender.url }).then(sendResponse);
     return true;
   });
 }

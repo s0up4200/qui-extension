@@ -101,6 +101,24 @@ describe('torrentLink', () => {
     });
   });
 
+  test('an album download that spends a token, sits on another site, or has no plain number is no download link', () => {
+    const { link } = page('https://album.test/torrents.php?id=5', `<table><tr id="row"><td>
+      <a href="torrents.php?action=download&amp;id=99&amp;usetoken=1">FL</a>
+      <a href="https://elsewhere.test/torrents.php?action=download&amp;id=99">DL</a>
+      <a href="torrents.php?action=download&amp;id=abc%26x">DL</a>
+      <a href="torrents.php?action=download&amp;id=99">DL</a>
+    </td></tr></table>`);
+
+    for (const href of [
+      'torrents.php?action=download&id=99&usetoken=1',
+      'https://elsewhere.test/torrents.php?action=download&id=99',
+      'torrents.php?action=download&id=abc%26x',
+    ]) {
+      expect(link(href)).toBeNull();
+    }
+    expect(link('torrents.php?action=download&id=99')).toMatchObject({ row: 'row', fileListId: '99' });
+  });
+
   test('an album download with no row name after its link group puts the badge after the group', () => {
     const body = `<table><tr id="row"><td><span id="group">[ <a href="torrents.php?action=download&amp;id=99">DL</a> ]</span></td></tr></table>`;
 

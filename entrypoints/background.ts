@@ -324,6 +324,10 @@ const pages: PageDeps = {
     });
   },
   pageAdded,
+  async nameSelector(pageUrl) {
+    const site = siteOf(pageUrl);
+    return site ? (await siteSettings(site)).nameSelector : '';
+  },
 };
 
 export default defineBackground(() => {
