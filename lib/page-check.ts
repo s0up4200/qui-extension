@@ -156,6 +156,12 @@ function badgeView(badge: ShownBadge): BadgeView {
   }
 }
 
+const badgeRoots = new WeakMap<Element, ShadowRoot>();
+
+export function badgeRoot(host: Element): ShadowRoot | undefined {
+  return badgeRoots.get(host);
+}
+
 function limiter(size: number): <T>(job: () => Promise<T>) => Promise<T> {
   let active = 0;
   const waiting: (() => void)[] = [];
@@ -284,9 +290,10 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     if (badge.kind === 'none') return false;
     const { text, label, title, tone } = badgeView(badge);
     const host = document.createElement(BADGE_TAG);
-    host.setAttribute(BADGE_ATTRIBUTE, badge.kind);
+    host.setAttribute(BADGE_ATTRIBUTE, '');
     host.style.cssText = HOST_STYLE;
-    const shadow = host.attachShadow({ mode: 'open' });
+    const shadow = host.attachShadow({ mode: 'closed' });
+    badgeRoots.set(host, shadow);
     const style = document.createElement('style');
     style.textContent = BADGE_STYLE;
     const button = document.createElement('button');
@@ -298,6 +305,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     const click = clickAction(row, badge);
     if (click) {
       button.addEventListener('click', (event) => {
+        if (!event.isTrusted) return;
         event.preventDefault();
         event.stopPropagation();
         button.disabled = true;
@@ -491,7 +499,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     if (rows.size === 0) return Promise.resolve({ ok: false, reason: 'no-rows' });
     return new Promise((resolve) => {
       const overlay = document.createElement('div');
-      overlay.setAttribute(BADGE_ATTRIBUTE, 'pick');
+      overlay.setAttribute(BADGE_ATTRIBUTE, '');
       overlay.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; pointer-events: none; '
         + 'outline: 2px solid oklch(0.623 0.188 260); background: oklch(0.623 0.188 260 / 0.15); display: none;';
       document.body.append(overlay);

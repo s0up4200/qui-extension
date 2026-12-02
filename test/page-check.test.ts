@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Window } from 'happy-dom';
 import type { PageBadge } from '../lib/page-badge';
-import { nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
+import { badgeRoot, nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
 import { fileListAddress } from '../lib/page-layouts';
 import type { NameChecks, ReleaseCheck } from '../lib/requests';
 
@@ -136,7 +136,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
   function badges() {
     return [...document.querySelectorAll('[data-qui-badge]')].map((host) => {
       const row = host.closest('tr')!;
-      const button = host.shadowRoot!.querySelector('button')!;
+      const button = badgeRoot(host)!.querySelector('button')!;
       const label = button.getAttribute('aria-label')!;
       return {
         row: row.getAttribute('data-torrent-id') ?? row.id,
@@ -148,12 +148,18 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     });
   }
 
-  function click(row: string) {
+  function button(row: string) {
     const host = document.querySelector(`tr[data-torrent-id="${row}"] [data-qui-badge], tr#${row} [data-qui-badge]`)!;
-    host.shadowRoot!.querySelector('button')!.click();
+    return badgeRoot(host)!.querySelector('button')!;
   }
 
-  return { window, document, check, requests, sent, settled, badges, click, ticks, waitsBeforeFileList };
+  function click(row: string) {
+    const event = new window.MouseEvent('click', { bubbles: true });
+    Object.defineProperty(event, 'isTrusted', { value: true });
+    button(row).dispatchEvent(event as unknown as Event);
+  }
+
+  return { window, document, check, requests, sent, settled, badges, button, click, ticks, waitsBeforeFileList };
 }
 
 function expectOnlyAllowedRequests(requests: string[]) {
@@ -228,6 +234,23 @@ describe('a numbered list with magnets', () => {
       { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
       { type: 'open-cross-seed-from-page', linkUrl: 'https://list.test/torrents/download/102', instanceId: '1' },
     ]);
+  });
+
+  test('the page cannot read a badge or click it', async () => {
+    const page = load('numbered-list.html', 'https://list.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const hosts = [...page.document.querySelectorAll('[data-qui-badge]')];
+    expect(hosts.map((host) => [host.shadowRoot === null, host.getAttribute('data-qui-badge'), host.getAttribute('title')])).toEqual([
+      [true, '', null],
+      [true, '', null],
+    ]);
+    page.button('101').click();
+    page.button('102').click();
+
+    expect(page.sent).toEqual([]);
   });
 
   test('a click on a release that is still downloading opens it in qui, since qui cannot cross-seed onto it yet', async () => {
@@ -458,7 +481,7 @@ describe('a numbered list without magnets', () => {
     await page.check.ready;
     await page.settled();
 
-    const buttons = [...page.document.querySelectorAll('[data-qui-badge]')].map((host) => host.shadowRoot!.querySelector('button')!);
+    const buttons = [...page.document.querySelectorAll('[data-qui-badge]')].map((host) => badgeRoot(host)!.querySelector('button')!);
     expect(buttons.map((b) => [b.textContent, b.title])).toEqual([
       ['qui ✓', `qui has this release. seedbox: ${OTHER}`],
       ['qui 8/10', '8/10 episodes in qui. nas holds 8 episodes of this season pack'],
