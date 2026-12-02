@@ -343,9 +343,8 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     return badge;
   }
 
-  /** The badge that the name of a row gets; null once qui refuses name checks. */
-  async function nameAnswer(row: TorrentRow, recheck: boolean): Promise<PageBadge | null> {
-    if (nameChecksRefused) return null;
+  async function nameAnswer(row: TorrentRow, recheck: boolean): Promise<PageBadge> {
+    if (nameChecksRefused) return NONE;
     const query = await releaseQuery(row);
     if (!query || nameChecksRefused) return NONE;
     return nameBadge(row, query, recheck);
@@ -394,7 +393,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         const exact = hash ? byHash.get(hash) : row.source ? bySource.get(row.source) : undefined;
         const found = exact ? await exact : NONE;
         const badge = found.kind !== 'none' ? found : await nameAnswer(row, !!recheck);
-        return badge !== null && draw(row, ticket, badge);
+        return draw(row, ticket, badge);
       } catch (err) {
         checked.delete(row.element);
         firstError ??= err;

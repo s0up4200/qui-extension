@@ -258,6 +258,26 @@ describe('a numbered list with magnets', () => {
     expect(page.ticks).toEqual([]);
   });
 
+  test('when qui refuses name checks, an added torrent that qui has not synced yet still gets its badge on a later check', async () => {
+    const refused: ReleaseCheck = { badge: { kind: 'none' }, refused: true };
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('numbered-list.html', 'https://list.test/torrents', { hashes, names: { [MOVIE]: refused, [UNSEEN]: refused } });
+    expect(await page.check.ready).toMatchObject({ refused: true });
+    await page.settled();
+
+    page.check.recheckLink('https://list.test/torrents/download/103');
+    await page.settled();
+    page.ticks[0]!();
+    await page.settled();
+    expect(page.badges().map((b) => b.row)).toEqual(['101']);
+
+    hashes['3'.repeat(40)] = have('3'.repeat(40), UNSEEN);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'You have this torrent' });
+  });
+
   test('after the user cross-seeds a release that qui has, the row waits for its exact match', async () => {
     const hashes: Record<string, PageBadge> = { ...answers.hashes };
     const page = load('numbered-list.html', 'https://list.test/torrents', { ...answers, hashes });
