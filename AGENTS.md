@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Chrome extension (Manifest V3) that adds torrents to qBittorrent instances via a qui server. Right-click a magnet/torrent link, pick an instance and category from nested context menus, and receive a notification confirming the torrent was added. A second menu, "Cross-seed in qui", sends a `.torrent` link to qui's manual cross-seed flow through a picker window. A third, "Other path…" (off by default), opens a window to add one torrent to a one-time path.
+Chrome extension (Manifest V3) that adds torrents to qBittorrent instances via a qui server. Right-click a magnet/torrent link, pick an instance and category from nested context menus, and receive a notification confirming the torrent was added. A second menu, "Cross-seed in qui", sends a `.torrent` link to qui's manual cross-seed flow through a picker window. A third, "Other path…" (off by default), opens a window to add one torrent to a one-time path. A page check marks the torrent links of a tracker page that qui already holds (terms in `GLOSSARY.md`).
 
 ## Commands
 
@@ -36,8 +36,9 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 ### Entry Points (`entrypoints/`)
 
 - **`background.ts`** — Service worker. Registers context menus on install, handles menu clicks by calling the qui API, manages a 15-minute alarm-based cache refresh, and registers the handlers of `lib/requests.ts` for the background requests of the pages.
-- **`popup/`** — Toolbar popup. Shows favorites (starred instance/category pairs) and connection status.
-- **`options/`** — Options page. Configures qui server URL, API key, host permissions, and favorites management.
+- **`popup/`** — Toolbar popup. Shows favorites (starred instance/category pairs) and connection status. `PageSection.tsx` holds "Check this page", the "Check this site automatically" switch, and "Pick the release name on this page".
+- **`options/`** — Options page. Configures qui server URL, API key, host permissions, and favorites management. `PageChecks.tsx` lists the automatic sites and their name selectors.
+- **`page-check.content.ts`** — The page check, a content script with `registration: 'runtime'`. The popup injects it into one tab with `activeTab`, and the background registers it for each automatic site with `scripting.registerContentScripts`. Its return value is the summary that the popup shows.
 - **`other-path/`** — Window opened by the "Other path…" menu. Its URL carries the pending id, and it loads that payload with `read-one-time-path`. The user types a full path (with folder suggestions when qui reports `supportsPathAutocomplete`) and picks a category, and the window sends `apply-one-time-path` to the background. It gets the folder suggestions through the background, with `supports-path-autocomplete` and `list-directories`.
 - **`cross-seed/`** — Picker window opened by the "Cross-seed in qui" menu. Its URL carries the pending id, and it loads that payload with `read-cross-seed`. It lets the user pick the target torrent (ranked proposals, or a name search over the instance that pins any torrent through `pin-cross-seed-target`), category, and tags, then sends `apply-cross-seed` to the background. For a season pack on an instance that can link files, the picker selects several episode torrents; `check-cross-seed-assemble` previews the coverage and the apply goes through qui's assemble endpoint.
 
@@ -56,6 +57,10 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 - **`one-time-path.ts`** — Pure path helpers: `isFullPath` and `suggestStep`.
 - **`cross-seed-targets.ts`** — Pure picker helpers: `canAssemble`, `targetRows`, `defaultTargets`, and the reason-code labels copied from qui. No wxt imports so tests can load it.
 - **`permissions.ts`** — URL-to-origin conversion for host permission requests.
+- **`page-check.ts`** — The page check module: finds the torrent rows, checks the rows near the screen with `check-hashes` and `check-release`, and draws page badges in shadow roots. Its document, background requests, file-list fetch, and timers are injected, so tests run it on saved pages in `test/fixtures/pages/` with happy-dom. It never downloads a `.torrent` file (`docs/adr/0002-a-page-check-never-downloads-a-torrent-file.md`).
+- **`page-badge.ts`** — The one translation point from qui's answers to a page badge. An answer it does not know gives no badge.
+- **`torrent-links.ts`** — Pure page helpers: link kinds, magnet parsing, sizes, and release-name scoring.
+- **`page-check-sites.ts`** — Per-site storage (automatic switch, name selector), the last pick, and the session flag for a name check that qui refused. Only the background writes the sites, one change at a time; pages send `set-automatic-site`, `set-name-selector`, or `remove-site`. The switch turns on only after the browser grants access to the site, and a site that loses access turns off.
 
 ### Data Flow
 

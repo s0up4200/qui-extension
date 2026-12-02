@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- Page badges: a "Check this page" button in the popup marks torrent links on the open tracker page that your enabled qui instances already hold (#62). A manual check needs no new permission. Page checks never download a .torrent file, so browsing never shows up in a tracker's download log. Matching magnets get a "You have this torrent" badge that opens the torrent in qui. Matching .torrent links get "qui has this release" (green when finished, grey while downloading) or a season-pack badge like "8/10 episodes in qui". Release and season-pack badges open the "Cross-seed in qui" picker. Hover a release badge for the instance and torrent name. Visible rows check first, the rest as you scroll, and badges update after you add or cross-seed. Turn on "Check this site automatically" or choose "Pick the release name on this page" in the popup, and manage sites under "Page checks" in options. Badges for .torrent links need a cross-seed API key. The plain extension key still badges magnets.
+- Docs: GLOSSARY.md adds page check, page badge, automatic site, and name selector, alongside ADR 0002 ("A page check never downloads a torrent file") (#62).
+
 ### Fixed
 - Release: `bun run submit` no longer fails on Firefox when the release notes are over 3000 characters, the limit of AMO. Then each item keeps only its first sentence.
 

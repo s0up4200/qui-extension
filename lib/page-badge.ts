@@ -1,0 +1,82 @@
+import type { DuplicateTorrent, Instance, ReleaseCheckAnswer } from './api';
+
+export type PageBadge =
+  | { kind: 'have-torrent'; instanceId: string; instanceName: string; hash: string; torrentName: string }
+  | {
+    kind: 'has-release';
+    instanceId: string;
+    instanceName: string;
+    hash: string;
+    torrentName: string;
+    ready: boolean;
+    byNameOnly: boolean;
+  }
+  | { kind: 'episodes'; instanceId: string; instanceName: string; held: number; total: number }
+  | { kind: 'none' };
+
+export type ShownBadge = Exclude<PageBadge, { kind: 'none' }>;
+
+export const NONE: PageBadge = { kind: 'none' };
+
+export function badgesFromDuplicates(instance: Instance, duplicates: DuplicateTorrent[]): Map<string, PageBadge> {
+  const badges = new Map<string, PageBadge>();
+  for (const torrent of duplicates) {
+    for (const matched of torrent.matched_hashes ?? []) {
+      const hash = matched.toLowerCase();
+      badges.set(hash, { kind: 'have-torrent', instanceId: instance.id, instanceName: instance.name, hash, torrentName: torrent.name });
+    }
+  }
+  return badges;
+}
+
+const MATCH_TYPES = ['exact', 'size', 'metadata'];
+
+type Match = Extract<PageBadge, { kind: 'has-release' }>;
+
+function readMatch(raw: unknown, instances: Instance[]): Match | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { instanceId, torrentHash, torrentName, matchType, progress } = raw as Record<string, unknown>;
+  if (typeof instanceId !== 'number' || typeof torrentHash !== 'string' || typeof torrentName !== 'string') return null;
+  if (typeof matchType !== 'string' || !MATCH_TYPES.includes(matchType) || typeof progress !== 'number') return null;
+  const instance = instances.find((i) => i.id === String(instanceId));
+  if (!instance) return null;
+  return {
+    kind: 'has-release',
+    instanceId: instance.id,
+    instanceName: instance.name,
+    hash: torrentHash,
+    torrentName,
+    ready: progress >= 1,
+    byNameOnly: matchType === 'metadata',
+  };
+}
+
+function readSeasonPack(raw: unknown, instances: Instance[]): PageBadge {
+  if (typeof raw !== 'object' || raw === null) return NONE;
+  const { instanceId, matchedEpisodes, totalEpisodes } = raw as Record<string, unknown>;
+  if (typeof instanceId !== 'number' || typeof matchedEpisodes !== 'number' || typeof totalEpisodes !== 'number') return NONE;
+  const instance = instances.find((i) => i.id === String(instanceId));
+  if (!instance || matchedEpisodes < 1) return NONE;
+  return { kind: 'episodes', instanceId: instance.id, instanceName: instance.name, held: matchedEpisodes, total: totalEpisodes };
+}
+
+function rank(match: Match): number {
+  return (match.ready ? 0 : 2) + (match.byNameOnly ? 1 : 0);
+}
+
+export function isRefusal({ status }: ReleaseCheckAnswer): boolean {
+  return status === 403;
+}
+
+export function badgeFromReleaseCheck({ status, body }: ReleaseCheckAnswer, instances: Instance[]): PageBadge {
+  if (status !== 200 && status !== 202) return NONE;
+  if (typeof body !== 'object' || body === null) return NONE;
+  const { matches, seasonPack } = body as Record<string, unknown>;
+  if (matches !== null && matches !== undefined && !Array.isArray(matches)) return NONE;
+  const list = (matches ?? []) as unknown[];
+  const read = list.map((m) => readMatch(m, instances));
+  if (read.some((m) => m === null)) return NONE;
+  const best = (read as Match[]).sort((a, b) => rank(a) - rank(b))[0];
+  if (best) return best;
+  return status === 200 ? readSeasonPack(seasonPack, instances) : NONE;
+}

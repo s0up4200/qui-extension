@@ -1,6 +1,6 @@
 # qui extension
 
-A browser extension that sends torrent links to qBittorrent instances through a qui server.
+A browser extension that sends torrent links to qBittorrent instances through a qui server, and shows on tracker pages what qui already holds.
 
 ## Language
 
@@ -27,3 +27,19 @@ _Avoid_: config, server settings
 **Server access**:
 The browser's permission for the extension to reach the address of the qui server.
 _Avoid_: host permission
+
+**Page check**:
+A run of the extension over one tracker page. It reads the torrent links, asks qui about them, and draws page badges. It never downloads a `.torrent` file.
+_Avoid_: scan, page scan
+
+**Page badge**:
+The marker that a page check draws on a torrent link. It is one of: you have this torrent, qui has this release, N/M episodes in qui.
+_Avoid_: tag, label, indicator
+
+**Automatic site**:
+A site where the user turned on "Check this site automatically". The extension holds access to it only while the switch is on.
+_Avoid_: enabled site, watched site
+
+**Name selector**:
+The per-site selector, picked by point and click or typed in the options page, that finds the release name in a torrent row.
+_Avoid_: name rule, site rule

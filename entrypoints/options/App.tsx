@@ -22,6 +22,7 @@ import { urlToOrigin, requestHostPermission } from '@/lib/permissions';
 import { connectionState, loadConnection, normalizeUrl, type Connection } from '@/lib/connection';
 import { sendToBackground } from '@/lib/messaging';
 import { errorMessage } from '@/lib/requests';
+import { PageChecks } from './PageChecks';
 
 
 function BtcIcon() {
@@ -595,6 +596,8 @@ export default function App() {
 
             </Flex>
           </Card>
+
+          <PageChecks />
 
           {/* Support - demoted, no Card wrapper */}
           <Flex direction="column" gap="3" pt="2">

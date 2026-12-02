@@ -16,7 +16,7 @@ afterAll(() => {
   Object.assign(globalThis, { browser: originalBrowser });
 });
 
-const match: CrossSeedProposals = {
+const crossSeedMatch: CrossSeedProposals = {
   pack_mode: false,
   assembly_unavailable_reason: '',
   source_name: 'src',
@@ -34,6 +34,8 @@ function unused(): never {
 function qui(over: Partial<RequestDeps['qui']> = {}): RequestDeps['qui'] {
   return {
     getInstances: unused,
+    checkDuplicates: unused,
+    checkRelease: unused,
     searchTorrents: unused,
     getTorrentsByHash: unused,
     supportsPathAutocomplete: unused,
@@ -61,13 +63,29 @@ const file = { base64: '', contentType: 'application/x-bittorrent' };
 /** A real cross-seed slot over fake qui calls, with one picker already open. */
 async function openPicker(apply: QuiCrossSeed['apply']) {
   const crossSeed = createPendingCrossSeed(memoryStore<CrossSeedPending>(), {
-    proposals: async () => match,
+    proposals: async () => crossSeedMatch,
     apply,
     check: unused,
     assemble: unused,
   });
   const picker = await crossSeed.prepare(async () => ({ instanceId: '1', instanceName: 'First', file }));
   return { crossSeed, pendingId: picker!.id };
+}
+
+function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
+  return {
+    instances: async () => [{ id: '1', name: 'seedbox' }, { id: '3', name: 'nas' }],
+    serverUrl: async () => 'https://qui.test',
+    openTab: unused,
+    openCrossSeed: unused,
+    wantAutomaticSite: unused,
+    setAutomaticSite: unused,
+    setNameSelector: unused,
+    removeSite: unused,
+    nameCheckRefused: async () => {},
+    pageAdded: async () => {},
+    ...over,
+  };
 }
 
 /** Fake qui and pending slots. Each test overrides the calls that it needs. */
@@ -80,6 +98,7 @@ function setup(over: Partial<RequestDeps> = {}) {
     refresh: unused,
     saveConnection: unused,
     notify: (title, message) => notices.push([title, message]),
+    pages: pages(),
     ...over,
   };
   return { handlers: createRequestHandlers(deps), notices };
@@ -164,10 +183,12 @@ describe('handleRequest', () => {
       addFile: unused,
       settings: async () => ({ paused: false, skipChecking: false }),
     });
+    const page = { tabId: 4, frameId: 0, linkUrl: 'magnet:?xt=urn:btih:aa' };
     const window = await oneTimePath.prepare(async () => ({
-      instanceId: '1', instanceName: 'First', torrentName: 'film', torrent: 'magnet:?xt=urn:btih:aa',
+      instanceId: '1', instanceName: 'First', torrentName: 'film', torrent: 'magnet:?xt=urn:btih:aa', page,
     }));
-    const { handlers, notices } = setup({ oneTimePath });
+    const told: unknown[] = [];
+    const { handlers, notices } = setup({ oneTimePath, pages: pages({ pageAdded: async (p) => { told.push(p); } }) });
 
     const response = await handleRequest(handlers, {
       type: 'apply-one-time-path', pendingId: window!.id, category: '', savePath: '/data/films',
@@ -176,6 +197,7 @@ describe('handleRequest', () => {
     expect(response).toEqual({ success: true, data: undefined });
     expect(added).toEqual(['magnet:?xt=urn:btih:aa -> /data/films']);
     expect(notices).toEqual([['Torrent Added', 'Added to First / /data/films']]);
+    expect(told).toEqual([page]);
   });
 });
 
@@ -218,6 +240,21 @@ describe('save-connection', () => {
     expect(stored).toEqual({ serverUrl: 'https://new.test' });
   });
 
+  test('a saved connection clears the note that the key has no cross-seed access', async () => {
+    const refusals: boolean[] = [];
+    const { handlers } = setup({
+      saveConnection,
+      refresh: async () => ({ failedInstances: [] }),
+      pages: pages({ nameCheckRefused: async (refused) => { refusals.push(refused); } }),
+    });
+
+    await handleRequest(handlers, {
+      type: 'save-connection', url: 'https://old.test', apiKey: 'cross-seed-key', authUsername: '', authPassword: '',
+    });
+
+    expect(refusals).toEqual([false]);
+  });
+
   test('the same address with a trailing slash keeps the cache', async () => {
     const { handlers } = setup({ saveConnection, refresh: async () => ({ failedInstances: [] }) });
 
@@ -251,5 +288,226 @@ describe('save-connection', () => {
       basicAuthUsername: 'user',
       basicAuthPassword: 'pass',
     });
+  });
+});
+
+
+describe('page checks', () => {
+  const name = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+
+  async function checkName(status: number, body: unknown, params: { name: string; size?: number } = { name }) {
+    const asked: unknown[] = [];
+    const refusals: boolean[] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkRelease: async (request) => {
+          asked.push(request);
+          return { status, body };
+        },
+      }),
+      pages: pages({ nameCheckRefused: async (refused) => { refusals.push(refused); } }),
+    });
+    const response = await handleRequest(handlers, { type: 'check-release', ...params });
+    if (!response.success) throw new Error(response.error.message);
+    return { ...(response.data as { badge: unknown; refused: boolean }), asked, refusals };
+  }
+
+  function match(over: Record<string, unknown> = {}) {
+    return {
+      instanceId: 1, instanceName: 'seedbox', torrentHash: 'abc', torrentName: name,
+      matchType: 'size', sizeDiff: 0.1, progress: 1, ...over,
+    };
+  }
+
+  test('a magnet hash that an instance holds gives "you have this torrent"', async () => {
+    const asked: [string, string[]][] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId, hashes) => {
+          asked.push([instanceId, hashes]);
+          return instanceId === '3'
+            ? [{ hash: 'ABCDEF', name: 'Film.2020.1080p-GRP', matched_hashes: ['ABCDEF'] }]
+            : [];
+        },
+      }),
+    });
+
+    const response = await handleRequest(handlers, { type: 'check-hashes', hashes: ['abcdef', '012345'] });
+
+    expect(asked).toEqual([['1', ['abcdef', '012345']], ['3', ['abcdef', '012345']]]);
+    expect(response).toEqual({
+      success: true,
+      data: {
+        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP' },
+      },
+    });
+  });
+
+  test('an instance that fails the hash check leaves the badges of the others', async () => {
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId) => {
+          if (instanceId === '1') throw new Error('HTTP 409: instance is not connected');
+          return [{ hash: 'ABCDEF', name: 'Film.2020.1080p-GRP', matched_hashes: ['ABCDEF'] }];
+        },
+      }),
+    });
+
+    const response = await handleRequest(handlers, { type: 'check-hashes', hashes: ['abcdef'] });
+
+    expect(response).toEqual({
+      success: true,
+      data: {
+        abcdef: { kind: 'have-torrent', instanceId: '3', instanceName: 'nas', hash: 'abcdef', torrentName: 'Film.2020.1080p-GRP' },
+      },
+    });
+  });
+
+  test('the hash check fails when every instance fails', async () => {
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async () => {
+          throw new Error('Could not reach qui.');
+        },
+      }),
+    });
+
+    const response = await handleRequest(handlers, { type: 'check-hashes', hashes: ['abcdef'] });
+
+    expect(response).toEqual({ success: false, error: { kind: 'other', message: 'Could not reach qui.' } });
+  });
+
+  test('the name check asks only the enabled instances and sends the size', async () => {
+    const { asked } = await checkName(404, { canCrossSeed: false, matches: [], recommendation: 'skip' }, { name, size: 5_000 });
+    expect(asked).toEqual([{ name, size: 5_000, instanceIds: ['1', '3'] }]);
+  });
+
+  test('a ready match backed by a size gives a green "qui has this release"', async () => {
+    const { badge, refused } = await checkName(200, { canCrossSeed: true, matches: [match()], recommendation: 'download' });
+    expect(refused).toBe(false);
+    expect(badge).toEqual({
+      kind: 'has-release', instanceId: '1', instanceName: 'seedbox', hash: 'abc', torrentName: name, ready: true, byNameOnly: false,
+    });
+  });
+
+  test('a match without a size says that it matched by name only', async () => {
+    const { badge } = await checkName(200, {
+      canCrossSeed: true, matches: [match({ matchType: 'metadata', sizeDiff: undefined })], recommendation: 'download',
+    });
+    expect(badge).toMatchObject({ kind: 'has-release', ready: true, byNameOnly: true });
+  });
+
+  test('a ready match wins over a match that is still downloading', async () => {
+    const { badge } = await checkName(200, {
+      canCrossSeed: true,
+      matches: [match({ instanceId: 3, instanceName: 'nas', progress: 0.4 }), match()],
+      recommendation: 'download',
+    });
+    expect(badge).toMatchObject({ kind: 'has-release', instanceId: '1', ready: true });
+  });
+
+  test('a match that is still downloading gives a grey badge', async () => {
+    const { badge } = await checkName(202, {
+      canCrossSeed: false, matches: [match({ progress: 0.42 })], recommendation: 'download',
+    });
+    expect(badge).toMatchObject({ kind: 'has-release', ready: false });
+  });
+
+  test('a season pack that qui can assemble gives the episode count', async () => {
+    const { badge } = await checkName(200, {
+      canCrossSeed: true, matches: [], recommendation: 'download',
+      seasonPack: { instanceId: 3, matchedEpisodes: 8, totalEpisodes: 10, coverage: 0.8, thresholdSkipped: false },
+    });
+    expect(badge).toEqual({ kind: 'episodes', instanceId: '3', instanceName: 'nas', held: 8, total: 10 });
+  });
+
+  test('no match gives no badge', async () => {
+    const { badge } = await checkName(404, { canCrossSeed: false, matches: [], recommendation: 'skip' });
+    expect(badge).toEqual({ kind: 'none' });
+  });
+
+  test('a key without cross-seed access gives no badge and records the refusal', async () => {
+    const { badge, refused, refusals } = await checkName(403, { error: 'forbidden' });
+    expect(badge).toEqual({ kind: 'none' });
+    expect(refused).toBe(true);
+    expect(refusals).toEqual([true]);
+  });
+
+  test('an answer after a refusal clears the refusal', async () => {
+    const { refusals } = await checkName(404, { matches: [] });
+    expect(refusals).toEqual([false]);
+  });
+
+  test('an answer that this version does not know gives no badge', async () => {
+    const unknown: [number, unknown][] = [
+      [201, { canCrossSeed: true, matches: [match()] }],
+      [200, { canCrossSeed: true, matches: [match({ matchType: 'fuzzy' })] }],
+      [200, { canCrossSeed: true, matches: [match({ progress: 'done' })] }],
+      [200, { canCrossSeed: true, matches: 'all of them' }],
+      [200, { canCrossSeed: true, matches: [], seasonPack: { instanceId: 3, matchedEpisodes: 'eight' } }],
+      [200, { canCrossSeed: true, matches: [match({ instanceId: 9, instanceName: 'not enabled' })] }],
+      [200, null],
+    ];
+    for (const [status, body] of unknown) {
+      expect((await checkName(status, body)).badge).toEqual({ kind: 'none' });
+    }
+  });
+
+  test('a name check without enabled instances asks nothing', async () => {
+    const { handlers } = setup({ pages: pages({ instances: async () => [] }) });
+    expect(await handleRequest(handlers, { type: 'check-release', name })).toEqual({
+      success: true, data: { badge: { kind: 'none' }, refused: false },
+    });
+  });
+
+  test('opens a torrent in qui on its instance page', async () => {
+    const opened: string[] = [];
+    const { handlers } = setup({ pages: pages({ openTab: async (url) => { opened.push(url); } }) });
+
+    await handleRequest(handlers, { type: 'open-torrent-in-qui', instanceId: '3', hash: 'abcdef' });
+
+    expect(opened).toEqual(['https://qui.test/instances/3?torrent=abcdef']);
+  });
+
+  test('a badge click opens the cross-seed picker in the tab and frame that sent it', async () => {
+    const opened: unknown[] = [];
+    const { handlers } = setup({
+      pages: pages({ openCrossSeed: async (...args) => { opened.push(args); } }),
+    });
+
+    const response = await handleRequest(
+      handlers,
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://tracker.test/torrents/download/7', instanceId: '1' },
+      { tabId: 12, frameId: 3 },
+    );
+
+    expect(response).toEqual({ success: true, data: undefined });
+    expect(opened).toEqual([[{ tabId: 12, frameId: 3, linkUrl: 'https://tracker.test/torrents/download/7' }, '1']]);
+  });
+
+  test('a badge click from outside a tab fails', async () => {
+    const { handlers } = setup();
+    const response = await handleRequest(
+      handlers,
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://tracker.test/torrents/download/7', instanceId: '1' },
+    );
+    expect(response).toMatchObject({ success: false });
+  });
+
+  test('a cross-seed from a page picker tells that page', async () => {
+    const crossSeed = createPendingCrossSeed(memoryStore<CrossSeedPending>(), {
+      proposals: async () => crossSeedMatch,
+      apply: async () => {},
+      check: unused,
+      assemble: unused,
+    });
+    const page = { tabId: 12, frameId: 0, linkUrl: 'https://tracker.test/torrents/download/7' };
+    const picker = await crossSeed.prepare(async () => ({ instanceId: '1', instanceName: 'First', file, page }));
+    const told: unknown[] = [];
+    const { handlers } = setup({ crossSeed, pages: pages({ pageAdded: async (p) => { told.push(p); } }) });
+
+    await handleRequest(handlers, { type: 'apply-cross-seed', pendingId: picker!.id, targetHashes: ['aa'], tags: [] });
+
+    expect(told).toEqual([page]);
   });
 });

@@ -18,6 +18,8 @@ test('a page request reaches its handler in the background and keeps the error k
   listenForRequests(createRequestHandlers({
     qui: {
       getInstances: unused,
+      checkDuplicates: unused,
+      checkRelease: unused,
       searchTorrents: unused,
       getTorrentsByHash: unused,
       supportsPathAutocomplete: async (instanceId) => instanceId === '1',
@@ -34,6 +36,18 @@ test('a page request reaches its handler in the background and keeps the error k
     refresh: unused,
     saveConnection: unused,
     notify: unused,
+    pages: {
+      instances: unused,
+      serverUrl: unused,
+      openTab: unused,
+      openCrossSeed: unused,
+      wantAutomaticSite: unused,
+      setAutomaticSite: unused,
+      setNameSelector: unused,
+      removeSite: unused,
+      nameCheckRefused: unused,
+      pageAdded: unused,
+    },
   } satisfies RequestDeps));
 
   expect(await sendToBackground({ type: 'supports-path-autocomplete', instanceId: '1' })).toBe(true);

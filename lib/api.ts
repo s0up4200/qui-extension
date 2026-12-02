@@ -316,3 +316,49 @@ export async function applyCrossSeed(
     throw new Error(first?.message || first?.status || 'Cross-seed was not added');
   }
 }
+
+export interface DuplicateTorrent {
+  hash: string;
+  name: string;
+  matched_hashes: string[];
+}
+
+const DUPLICATE_CHECK_LIMIT = 512;
+
+export async function checkDuplicates(instanceId: string, hashes: string[]): Promise<DuplicateTorrent[]> {
+  if (hashes.length === 0) return [];
+  const client = await getClient();
+  const chunks: string[][] = [];
+  for (let i = 0; i < hashes.length; i += DUPLICATE_CHECK_LIMIT) {
+    chunks.push(hashes.slice(i, i + DUPLICATE_CHECK_LIMIT));
+  }
+  const answers = await Promise.all(chunks.map((chunk) => client
+    .post(`api/instances/${instanceId}/torrents/check-duplicates`, { json: { hashes: chunk } })
+    .json<{ duplicates: DuplicateTorrent[] | null }>()));
+  return answers.flatMap((answer) => answer.duplicates ?? []);
+}
+
+export interface ReleaseCheckAnswer {
+  status: number;
+  body: unknown;
+}
+
+const RELEASE_CHECK_ANSWERS = [200, 202, 403, 404];
+
+export async function checkRelease(
+  { name, size, instanceIds }: { name: string; size?: number; instanceIds: string[] },
+): Promise<ReleaseCheckAnswer> {
+  const client = await getClient();
+  const response = await client.post('api/cross-seed/webhook/check', {
+    json: { torrentName: name, size, instanceIds: instanceIds.map(Number) },
+    throwHttpErrors: (status) => !RELEASE_CHECK_ANSWERS.includes(status),
+  });
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  return { status: response.status, body };
+}

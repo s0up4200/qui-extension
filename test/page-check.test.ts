@@ -1,0 +1,399 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { Window } from 'happy-dom';
+import type { PageBadge } from '../lib/page-badge';
+import { fileListAddress, nameSelectorFor, startPageCheck, type PageCheckDeps } from '../lib/page-check';
+import type { ReleaseCheck } from '../lib/requests';
+
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+const FILE_LIST = /^https:\/\/gazelle\.test\/torrents\.php\?action=filelist&id=\d+$/;
+
+function samplePage(name: string): string {
+  return readFileSync(new URL(`fixtures/pages/${name}`, import.meta.url), 'utf8');
+}
+
+const have = (hash: string, torrentName: string): PageBadge => ({
+  kind: 'have-torrent', instanceId: '1', instanceName: 'seedbox', hash, torrentName,
+});
+const release = (torrentName: string, ready: boolean): ReleaseCheck => ({
+  badge: { kind: 'has-release', instanceId: '1', instanceName: 'seedbox', hash: 'f00d', torrentName, ready, byNameOnly: false },
+  refused: false,
+});
+const nothing: ReleaseCheck = { badge: { kind: 'none' }, refused: false };
+
+interface Answers {
+  hashes?: Record<string, PageBadge>;
+  names?: Record<string, ReleaseCheck>;
+  fileLists?: Record<string, string>;
+  failBackground?: string;
+}
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function load(page: string, url: string, answers: Answers, nameSelector = '') {
+  const window = new Window({ url });
+  window.document.write(samplePage(page));
+  const document = window.document as unknown as Document;
+  const requests: string[] = [];
+  const sent: { type: string; [key: string]: unknown }[] = [];
+
+  const outside = (async (input: RequestInfo | URL) => {
+    requests.push(`outside the page check: ${String(input)}`);
+    throw new Error('the page check made a request of its own');
+  }) as unknown as typeof fetch;
+  globalThis.fetch = outside;
+  Object.assign(window, { fetch: outside });
+
+  const send = (async (request: { type: string; [key: string]: unknown }) => {
+    requests.push(`background: ${request.type}`);
+    sent.push(request);
+    if (answers.failBackground) throw new Error(answers.failBackground);
+    switch (request.type) {
+      case 'check-hashes': {
+        const found: Record<string, PageBadge> = {};
+        for (const hash of request.hashes as string[]) {
+          if (answers.hashes?.[hash]) found[hash] = answers.hashes[hash];
+        }
+        return found;
+      }
+      case 'check-release':
+        return answers.names?.[request.name as string] ?? nothing;
+      default:
+        return undefined;
+    }
+  }) as PageCheckDeps['send'];
+
+  const fetchFileList: PageCheckDeps['fetchFileList'] = async (id) => {
+    requests.push(fileListAddress(url, id));
+    const body = answers.fileLists?.[id];
+    return body === undefined ? new Response('error', { status: 500 }) : new Response(body);
+  };
+
+  let batches: Promise<void>[] = [];
+  const ticks: (() => void)[] = [];
+  const check = startPageCheck({
+    document,
+    send,
+    fetchFileList,
+    nameSelector,
+    watchNear(onNear) {
+      let queued: Element[] = [];
+      return {
+        observe(row) {
+          queued.push(row);
+          if (queued.length > 1) return;
+          batches.push(Promise.resolve().then(() => {
+            const rows = queued;
+            queued = [];
+            return onNear(rows);
+          }));
+        },
+        stop() {},
+      };
+    },
+    every(_ms, tick) {
+      ticks.push(tick);
+      return () => ticks.splice(ticks.indexOf(tick), 1);
+    },
+  });
+
+  async function settled() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    while (batches.length) {
+      const now = batches;
+      batches = [];
+      await Promise.all(now);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  function badges() {
+    return [...document.querySelectorAll('[data-qui-badge]')].map((host) => {
+      const row = host.closest('tr')!;
+      const button = host.shadowRoot!.querySelector('button')!;
+      return {
+        row: row.getAttribute('data-torrent-id') ?? row.id,
+        label: button.querySelector('.label')!.textContent,
+        title: button.title,
+        tone: button.className,
+        after: host.previousElementSibling?.textContent?.trim(),
+      };
+    });
+  }
+
+  function click(row: string) {
+    const host = document.querySelector(`tr[data-torrent-id="${row}"] [data-qui-badge], tr#${row} [data-qui-badge]`)!;
+    host.shadowRoot!.querySelector('button')!.click();
+  }
+
+  return { window, document, check, requests, sent, settled, badges, click, ticks };
+}
+
+function expectOnlyAllowedRequests(requests: string[]) {
+  for (const request of requests) {
+    expect(request.startsWith('background: ') || FILE_LIST.test(request), `request: ${request}`).toBe(true);
+  }
+}
+
+const SHOW = 'Some.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP';
+const MOVIE = 'That.Movie.2025.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD.7.1-FRAMESTOR';
+const UNSEEN = 'Unseen.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP';
+const SHOW_HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a';
+
+describe('a UNIT3D list with magnets', () => {
+  const answers: Answers = {
+    hashes: { [SHOW_HASH]: have(SHOW_HASH, SHOW) },
+    names: { [MOVIE]: release(MOVIE, true) },
+  };
+
+  test('marks the torrent that qui has by hash and the release that it has by name', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    const summary = await page.check.ready;
+    await page.settled();
+
+    expect(summary).toEqual({ rows: 3, checked: 3, badges: 2 });
+    expect(page.badges()).toEqual([
+      { row: '101', label: 'You have this torrent', title: `seedbox: ${SHOW}`, tone: 'have', after: SHOW },
+      { row: '102', label: 'qui has this release', title: `seedbox: ${MOVIE}`, tone: 'ready', after: MOVIE },
+    ]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('sends the hashes in one request, and names with the exact size only for rows without a hash match', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: [SHOW_HASH, '2'.repeat(40), '3'.repeat(40)] },
+      { type: 'check-release', name: MOVIE, size: 70000000000 },
+      { type: 'check-release', name: UNSEEN, size: 5000000000 },
+    ]);
+  });
+
+  test('a click opens the torrent in qui, or the cross-seed picker for the row\'s .torrent link', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('101');
+    page.click('102');
+
+    expect(page.sent).toEqual([
+      { type: 'open-torrent-in-qui', instanceId: '1', hash: SHOW_HASH },
+      { type: 'open-cross-seed-from-page', linkUrl: 'https://unit3d.test/torrents/download/102', instanceId: '1' },
+    ]);
+  });
+
+  test('rows that the page shows again are not sent again, and only the new row is checked', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const body = page.document.querySelector('tbody')!;
+    const newRow = body.querySelectorAll('tr')[2]!.outerHTML
+      .replaceAll('103', '104')
+      .replaceAll('3'.repeat(40), '4'.repeat(40))
+      .replaceAll('Unseen.Film', 'Fresh.Film');
+    body.innerHTML = body.innerHTML + newRow;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['4'.repeat(40)] },
+      { type: 'check-release', name: 'Fresh.Film.2024.1080p.WEB-DL.DDP5.1.H.264-NOGRP', size: 5000000000 },
+    ]);
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+  });
+
+  test('after the user adds a torrent from the page, its row is checked again', async () => {
+    const names: Record<string, ReleaseCheck> = { ...answers.names };
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, names });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+    names[UNSEEN] = release(UNSEEN, false);
+
+    page.check.recheckLink('https://unit3d.test/torrents/download/103');
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-hashes', hashes: ['3'.repeat(40)] },
+      { type: 'check-release', name: UNSEEN, size: 5000000000 },
+    ]);
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'qui has this release', tone: 'pending' });
+  });
+
+  test('a torrent that qui has not synced yet gets its badge on a later check', async () => {
+    const hashes: Record<string, PageBadge> = { ...answers.hashes };
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { ...answers, hashes });
+    await page.check.ready;
+    await page.settled();
+
+    page.check.recheckLink('https://unit3d.test/torrents/download/103');
+    await page.settled();
+    expect(page.badges().map((b) => b.row)).toEqual(['101', '102']);
+
+    hashes['3'.repeat(40)] = have('3'.repeat(40), UNSEEN);
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.badges().find((b) => b.row === '103')).toMatchObject({ label: 'You have this torrent' });
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('says when qui could not answer', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', { failBackground: 'Could not reach qui.' });
+    await expect(page.check.ready).rejects.toThrow('Could not reach qui.');
+    expect(page.badges()).toEqual([]);
+  });
+
+  test('stop removes the badges', async () => {
+    const page = load('unit3d-list.html', 'https://unit3d.test/torrents', answers);
+    await page.check.ready;
+    await page.settled();
+
+    page.check.stop();
+
+    expect(page.badges()).toEqual([]);
+  });
+});
+
+describe('a UNIT3D list without magnets', () => {
+  const OTHER = 'Other.Show.S02.720p.HDTV.x264-GRP';
+  const BIG = 'Big.Show.S03.1080p.WEB-DL.DDP5.1.H.264-GRP';
+  const pack: ReleaseCheck = {
+    badge: { kind: 'episodes', instanceId: '2', instanceName: 'nas', held: 8, total: 10 },
+    refused: false,
+  };
+
+  test('reads names from the details links and sizes from the rows', async () => {
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {
+      names: { [OTHER]: release(OTHER, false), [BIG]: pack },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent).toEqual([
+      { type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) },
+      { type: 'check-release', name: BIG, size: 30 * GiB },
+      { type: 'check-release', name: 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE', size: 8 * GiB },
+    ]);
+    expect(page.badges()).toEqual([
+      { row: '201', label: 'qui has this release', title: `seedbox: ${OTHER} (still downloading)`, tone: 'pending', after: OTHER },
+      { row: '202', label: '8/10 episodes in qui', title: 'nas holds 8 episodes of this season pack', tone: 'ready', after: BIG },
+    ]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('a grey badge turns green once the download finishes', async () => {
+    const names: Record<string, ReleaseCheck> = { [OTHER]: release(OTHER, false) };
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', { names });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+    names[OTHER] = release(OTHER, true);
+
+    page.ticks[0]!();
+    await page.settled();
+
+    expect(page.sent).toEqual([{ type: 'check-release', name: OTHER, size: Math.round(9.8 * GiB) }]);
+    expect(page.badges()).toMatchObject([{ row: '201', tone: 'ready' }]);
+    page.ticks[0]!();
+    expect(page.ticks).toEqual([]);
+  });
+
+  test('a name selector overrides the guessed name', async () => {
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {}, '.torrent-search--list__uploader a');
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name)).toEqual(['bob', 'bob', 'bob']);
+  });
+
+  test('picking a release name finds the name in every row', async () => {
+    const page = load('unit3d-list-no-magnets.html', 'https://unit3d.test/torrents', {}, '.torrent-search--list__uploader a');
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    const picked = page.check.pick();
+    page.document.querySelector('tr[data-torrent-id="202"] .torrent-search--list__name')!
+      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    expect(await picked).toEqual({
+      ok: true,
+      selector: 'td.torrent-search--list__overview > div > a.torrent-search--list__name',
+    });
+    await page.settled();
+
+    expect(page.sent.map((r) => r.name)).toEqual([OTHER, BIG, 'Nobody.Has.This.2019.1080p.BluRay.x264-NONE']);
+  });
+});
+
+describe('a Gazelle album page', () => {
+  const FOLDER = 'Nils Frahm - Room for the Elephant (2026) [WEB FLAC]';
+
+  test('names each torrent from its file list, and skips torrents whose file list cannot be read', async () => {
+    const page = load('gazelle-album.html', 'https://gazelle.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('gazelle-filelist-1001.html'), 1002: samplePage('gazelle-filelist-1002.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+
+    expect(page.requests.filter((r) => FILE_LIST.test(r))).toEqual([
+      'https://gazelle.test/torrents.php?action=filelist&id=1001',
+      'https://gazelle.test/torrents.php?action=filelist&id=1002',
+      'https://gazelle.test/torrents.php?action=filelist&id=1003',
+    ]);
+    expect(page.sent).toEqual([{ type: 'check-release', name: FOLDER, size: Math.round(412.73 * MiB) }]);
+    expect(page.badges()).toMatchObject([{ row: 'torrent1001', label: 'qui has this release', tone: 'ready' }]);
+    expectOnlyAllowedRequests(page.requests);
+  });
+
+  test('a badge click opens the picker for the row\'s download link', async () => {
+    const page = load('gazelle-album.html', 'https://gazelle.test/torrents.php?id=55', {
+      fileLists: { 1001: samplePage('gazelle-filelist-1001.html') },
+      names: { [FOLDER]: release(FOLDER, true) },
+    });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    page.click('torrent1001');
+
+    expect(page.sent).toEqual([{
+      type: 'open-cross-seed-from-page',
+      linkUrl: 'https://gazelle.test/torrents.php?action=download&id=1001&torrent_pass=0123abcd',
+      instanceId: '1',
+    }]);
+  });
+});
+
+describe('a Gazelle browse page', () => {
+  test('gets no badges and sends no requests', async () => {
+    const page = load('gazelle-browse.html', 'https://gazelle.test/torrents.php?searchstr=nils', {});
+    expect(await page.check.ready).toEqual({ rows: 0, checked: 0, badges: 0 });
+    await page.settled();
+
+    expect(page.requests).toEqual([]);
+    expect(page.badges()).toEqual([]);
+  });
+});
+
+describe('nameSelectorFor', () => {
+  test('finds no selector for an element outside the row', () => {
+    const window = new Window({ url: 'https://unit3d.test/torrents' });
+    window.document.write(samplePage('unit3d-list.html'));
+    const document = window.document as unknown as Document;
+    const rows = [...document.querySelectorAll('tbody tr')];
+
+    expect(nameSelectorFor(rows[0]!, document.querySelector('nav a')!, rows)).toBeNull();
+  });
+});

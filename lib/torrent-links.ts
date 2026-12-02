@@ -1,0 +1,86 @@
+export type LinkKind = 'magnet' | 'torrent-file' | 'gazelle-download';
+
+export function linkKind(href: string, pageUrl: string): LinkKind | null {
+  if (href.startsWith('magnet:')) return 'magnet';
+  let url: URL;
+  try {
+    url = new URL(href, pageUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.pathname.endsWith('.torrent') || /\/torrents\/download\/\d+\/?$/.test(url.pathname)) return 'torrent-file';
+  if (url.pathname.endsWith('/torrents.php') && url.searchParams.get('action') === 'download' && url.searchParams.get('id')) {
+    return 'gazelle-download';
+  }
+  return null;
+}
+
+export interface Magnet {
+  hash?: string;
+  name?: string;
+  size?: number;
+}
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function base32ToHex(text: string): string {
+  let bits = '';
+  for (const char of text.toUpperCase()) {
+    bits += BASE32.indexOf(char).toString(2).padStart(5, '0');
+  }
+  let hex = '';
+  for (let i = 0; i + 4 <= bits.length; i += 4) {
+    hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  }
+  return hex;
+}
+
+function hashOf(xt: string): string | undefined {
+  const v1 = /^urn:btih:([0-9a-f]{40}|[a-z2-7]{32})$/i.exec(xt);
+  if (v1) return v1[1]!.length === 40 ? v1[1]!.toLowerCase() : base32ToHex(v1[1]!);
+  const v2 = /^urn:btmh:1220([0-9a-f]{64})$/i.exec(xt);
+  return v2?.[1]!.toLowerCase();
+}
+
+export function parseMagnet(href: string): Magnet | null {
+  if (!href.startsWith('magnet:?')) return null;
+  const params = new URLSearchParams(href.slice('magnet:?'.length));
+  const magnet: Magnet = {};
+  for (const xt of params.getAll('xt')) {
+    magnet.hash ??= hashOf(xt);
+  }
+  const name = params.get('dn')?.trim();
+  if (name) magnet.name = name;
+  const size = Number(params.get('xl'));
+  if (Number.isSafeInteger(size) && size > 0) magnet.size = size;
+  return magnet;
+}
+
+const UNITS: Record<string, number> = { b: 0, kb: 1, kib: 1, mb: 2, mib: 2, gb: 3, gib: 3, tb: 4, tib: 4 };
+
+export function parseSize(text: string): number | undefined {
+  const found = /(\d+(?:[.,]\d+)?)\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\b/i.exec(text);
+  if (!found) return undefined;
+  const value = Number(found[1]!.replace(',', '.'));
+  return Math.round(value * 1024 ** UNITS[found[2]!.toLowerCase()]!);
+}
+
+const RELEASE_MARKS: [RegExp, number][] = [
+  [/\b(19|20)\d{2}\b/, 2],
+  [/\b(480|576|720|1080|2160)[pi]\b|\b(4k|uhd)\b/i, 3],
+  [/\b(web-?dl|webrip|web|blu-?ray|bdrip|brrip|hdtv|dvdrip|remux|hdrip)\b/i, 3],
+  [/\b([xh]\.?26[45]|hevc|avc|xvid|av1)\b/i, 2],
+  [/\bs\d{1,2}(e\d{1,3})?\b/i, 3],
+  [/\b(ddp?(\d\.\d)?|aac|flac|mp3|dts(-hd)?|truehd|atmos|opus|ac3)\b/i, 2],
+  [/-[a-z0-9]{2,}$/i, 2],
+  [/\w\.\w+\.\w/, 1],
+];
+
+export const RELEASE_NAME_MIN_SCORE = 2;
+
+export function releaseNameScore(text: string): number {
+  const name = text.trim();
+  if (name.length < 5 || name.length > 300) return 0;
+  return RELEASE_MARKS.reduce((score, [mark, points]) => score + (mark.test(name) ? points : 0), 0);
+}
