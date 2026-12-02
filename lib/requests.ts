@@ -183,6 +183,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     },
     'open-torrent-in-qui': async ({ instanceId, hash }: { instanceId: string; hash: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);
+      url.searchParams.set('q', hash);
       url.searchParams.set('torrent', hash);
       try {
         await pages.openTab(url.href);
