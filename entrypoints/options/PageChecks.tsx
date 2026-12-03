@@ -87,7 +87,7 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
   );
 }
 
-function usePageChecksOn(): boolean {
+export function usePageChecksOn(): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
     pageChecks.getValue().then(setOn);

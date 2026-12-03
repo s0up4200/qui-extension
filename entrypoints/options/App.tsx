@@ -23,8 +23,8 @@ import { urlToOrigin, requestHostPermission } from '@/lib/permissions';
 import { connectionState, loadConnection, normalizeUrl, type Connection } from '@/lib/connection';
 import { sendToBackground } from '@/lib/messaging';
 import { errorMessage } from '@/lib/requests';
-import { Panel, SettingRow, SettingsTabs } from '@/components/settings-kit';
-import { PageCheckSitesPanel, PageChecksPanel } from './PageChecks';
+import { Panel, PanelText, SettingRow, SettingsTabs } from '@/components/settings-kit';
+import { PageCheckSitesPanel, PageChecksPanel, usePageChecksOn } from './PageChecks';
 
 
 function BtcIcon() {
@@ -96,6 +96,35 @@ const SUPPORT_LINKS = [
   { label: 'Ko-fi', note: 'One-time or monthly support.', href: 'https://ko-fi.com/s0up4200', Icon: HeartIcon },
   { label: 'Buy Me a Coffee', note: 'Quick one-time support.', href: 'https://buymeacoffee.com/s0up4200', Icon: CoffeeIcon },
 ];
+
+function ApiKeyPanel() {
+  const pageChecksOn = usePageChecksOn();
+  const templates = [
+    {
+      name: 'qui-extension',
+      covers: pageChecksOn
+        ? 'Adds torrents from the right-click menu, “Other path…”, and clicks. Page badges for magnets, and for torrents whose comment links to the site.'
+        : 'Adds torrents from the right-click menu and “Other path…”.',
+    },
+    {
+      name: 'qui-extension (cross-seed)',
+      covers: pageChecksOn
+        ? 'All of that, plus “Cross-seed in qui” and page badges that match .torrent links by release name.'
+        : 'All of that, plus “Cross-seed in qui”.',
+    },
+  ];
+  return (
+    <Panel title="API key">
+      <PanelText>Create the key in qui, under Settings, API keys, from one of these templates.</PanelText>
+      {templates.map(({ name, covers }) => (
+        <Flex key={name} direction="column" gap="1">
+          <Text size="2" weight="medium">{name}</Text>
+          <Text size="2" color="gray" style={{ lineHeight: 1.5 }}>{covers}</Text>
+        </Flex>
+      ))}
+    </Panel>
+  );
+}
 
 type Status = 'idle' | 'saving' | 'testing' | 'refreshing' | 'success' | 'error';
 
@@ -549,28 +578,31 @@ export default function App() {
             </Panel>
           ),
           main: (
-            <Panel title="Instances" action={refreshButton}>
-              {!cachedData || cachedData.instances.length === 0 ? (
-                <Text size="2" color="gray">
-                  No instances found. Configure server and click Refresh.
+            <>
+              <Panel title="Instances" action={refreshButton}>
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
+                  </Text>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {cachedData.instances.map((instance) => {
+                      const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
+                      return (
+                        <Flex key={instance.id} align="center" justify="between" gap="3">
+                          <Text size="2" truncate>{instance.name}</Text>
+                          <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
+                        </Flex>
+                      );
+                    })}
+                  </Flex>
+                )}
+                <Text size="1" color="gray">
+                  The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
                 </Text>
-              ) : (
-                <Flex direction="column" gap="2">
-                  {cachedData.instances.map((instance) => {
-                    const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
-                    return (
-                      <Flex key={instance.id} align="center" justify="between" gap="3">
-                        <Text size="2" truncate>{instance.name}</Text>
-                        <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
-                      </Flex>
-                    );
-                  })}
-                </Flex>
-              )}
-              <Text size="1" color="gray">
-                The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
-              </Text>
-            </Panel>
+              </Panel>
+              <ApiKeyPanel />
+            </>
           ),
         },
         {
