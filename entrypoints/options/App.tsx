@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, Heading, Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, Grid, ScrollArea, Badge } from '@radix-ui/themes';
+import { Card, Heading, Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, Grid, ScrollArea, Badge, Tabs } from '@radix-ui/themes';
 import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons';
 import {
   favorites,
@@ -14,8 +14,9 @@ import {
   enabledInstanceList,
   isFavorite,
   toggleFavorite,
+  wantedOptionsTab,
 } from '@/lib/storage';
-import type { Favorite, CacheData, MenuPosition } from '@/lib/storage';
+import type { Favorite, CacheData, MenuPosition, OptionsTab } from '@/lib/storage';
 import { getRefreshResult, getSaveConnectionResult } from '@/lib/connection-errors';
 import type { RefreshResult } from '@/lib/cache';
 import { urlToOrigin, requestHostPermission } from '@/lib/permissions';
@@ -122,6 +123,7 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [needsPermission, setNeedsPermission] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<OptionsTab>('server');
   const [cachedData, setCachedData] = useState<CacheData | null>(null);
   const [favs, setFavs] = useState<Favorite[]>([]);
   const [paused, setPaused] = useState(false);
@@ -191,10 +193,25 @@ export default function App() {
       setCachedData(data);
       // Expand all instances by default
       setExpandedInstances(new Set(data.instances.map((i) => i.id)));
+      setTab((await wantedOptionsTab.getValue()) ?? (state === 'ready' ? 'menu' : 'server'));
+      await wantedOptionsTab.removeValue();
       setLoading(false);
     }
     load();
+    return wantedOptionsTab.watch((wanted) => {
+      if (!wanted) return;
+      setTab(wanted);
+      wantedOptionsTab.removeValue();
+    });
   }, []);
+
+  function showTab(next: OptionsTab) {
+    setTab(next);
+    if (status === 'success' || status === 'error') {
+      setStatus('idle');
+      setMessage('');
+    }
+  }
 
   const allInstanceIds = cachedData?.instances.map((instance) => instance.id) ?? [];
   const enabledInstances = enabledInstanceList(cachedData?.instances ?? [], enabledInstanceIds);
@@ -407,366 +424,387 @@ export default function App() {
 
   return (
     <Box p="6" style={{ maxWidth: 900, margin: '0 auto' }}>
-      <Grid columns={{ initial: '1', md: '320px 1fr' }} gap="5">
-        {/* Left Column - sticky config */}
-        <Flex direction="column" gap="4" className="options-left-column">
-          {/* Server */}
-          <Card>
-            <Flex direction="column" gap="4">
-              <Heading size="3">Server</Heading>
+      <Tabs.Root value={tab} onValueChange={(next) => showTab(next as OptionsTab)}>
+        <Tabs.List>
+          <Tabs.Trigger value="server">Server</Tabs.Trigger>
+          <Tabs.Trigger value="menu">Menu</Tabs.Trigger>
+          <Tabs.Trigger value="page-checks">Page checks</Tabs.Trigger>
+          <Tabs.Trigger value="support">Support</Tabs.Trigger>
+        </Tabs.List>
 
-              <Flex direction="column" gap="1">
-                <Text size="2" color="gray">Server URL</Text>
-                <TextField.Root
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="http://localhost:7476"
-                />
-              </Flex>
+        <Box pt="5">
+          <Tabs.Content value="server">
+            <Box style={{ maxWidth: 440 }}>
+              <Card>
+                <Flex direction="column" gap="4">
+                  <Heading size="3">Server</Heading>
 
-              <Flex direction="column" gap="1">
-                <Text size="2" color="gray">API Key</Text>
-                <TextField.Root
-                  type="password"
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                  placeholder="your-api-key"
-                />
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Flex
-                  align="center"
-                  gap="2"
-                  onClick={() => setProxyAuthExpanded(!proxyAuthExpanded)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  {proxyAuthExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                  <Text size="2" color="gray">Basic Auth</Text>
-                </Flex>
-
-                {proxyAuthExpanded && (
-                  <Flex direction="column" gap="2" pl="4">
-                    <Flex direction="column" gap="1">
-                      <Text size="1" color="gray">Username</Text>
-                      <TextField.Root
-                        value={authUsername}
-                        onChange={(e) => setAuthUsername(e.target.value)}
-                        placeholder="proxy username"
-                      />
-                    </Flex>
-                    <Flex direction="column" gap="1">
-                      <Text size="1" color="gray">Password</Text>
-                      <TextField.Root
-                        type="password"
-                        value={authPassword}
-                        onChange={(e) => setAuthPassword(e.target.value)}
-                        placeholder="proxy password"
-                      />
-                    </Flex>
-                    <Text size="1" color="gray">
-                      Optional. Sends Authorization header for HTTP Basic Auth.
-                    </Text>
+                  <Flex direction="column" gap="1">
+                    <Text size="2" color="gray">Server URL</Text>
+                    <TextField.Root
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      placeholder="http://localhost:7476"
+                    />
                   </Flex>
-                )}
+
+                  <Flex direction="column" gap="1">
+                    <Text size="2" color="gray">API Key</Text>
+                    <TextField.Root
+                      type="password"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                      placeholder="your-api-key"
+                    />
+                  </Flex>
+
+                  <Flex direction="column" gap="2">
+                    <Flex
+                      align="center"
+                      gap="2"
+                      onClick={() => setProxyAuthExpanded(!proxyAuthExpanded)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      {proxyAuthExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                      <Text size="2" color="gray">Basic Auth</Text>
+                    </Flex>
+
+                    {proxyAuthExpanded && (
+                      <Flex direction="column" gap="2" pl="4">
+                        <Flex direction="column" gap="1">
+                          <Text size="1" color="gray">Username</Text>
+                          <TextField.Root
+                            value={authUsername}
+                            onChange={(e) => setAuthUsername(e.target.value)}
+                            placeholder="proxy username"
+                          />
+                        </Flex>
+                        <Flex direction="column" gap="1">
+                          <Text size="1" color="gray">Password</Text>
+                          <TextField.Root
+                            type="password"
+                            value={authPassword}
+                            onChange={(e) => setAuthPassword(e.target.value)}
+                            placeholder="proxy password"
+                          />
+                        </Flex>
+                        <Text size="1" color="gray">
+                          Optional. Sends Authorization header for HTTP Basic Auth.
+                        </Text>
+                      </Flex>
+                    )}
+                  </Flex>
+
+                  {needsPermission && (
+                    <Flex direction="column" gap="2">
+                      <Text size="2" color="red">
+                        qui needs permission to reach {savedConnection.url}. Grant access to reconnect.
+                      </Text>
+                      <Button color="red" onClick={handleSave}>
+                        Grant access
+                      </Button>
+                    </Flex>
+                  )}
+
+                  <Flex gap="3">
+                    <Button onClick={handleSave} disabled={status === 'saving'}>
+                      Save
+                    </Button>
+                    <Button
+                      variant="soft"
+                      onClick={handleTest}
+                      disabled={status === 'saving' || status === 'testing' || isDirty}
+                    >
+                      Test Connection
+                    </Button>
+                  </Flex>
+                  {isDirty && (
+                    <Text size="1" color="gray">
+                      Save settings to enable connection testing.
+                    </Text>
+                  )}
+
+                  {message && (
+                    <Text size="2" color={statusColor()}>
+                      {message}
+                    </Text>
+                  )}
+
+                  <Text size="1" color="gray">
+                    Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
+                  </Text>
+                </Flex>
+              </Card>
+            </Box>
+          </Tabs.Content>
+
+          <Tabs.Content value="menu">
+            <Grid columns={{ initial: '1', md: '320px 1fr' }} gap="5">
+              <Flex direction="column" gap="4" className="options-left-column">
+                <Card>
+                  <Flex direction="column" gap="3">
+                    <Heading size="3">Menu</Heading>
+
+                    <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
+                    <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
+
+                    <Flex justify="between" align="center">
+                      <Text size="2">Instances in context menu</Text>
+                      <Flex align="center" gap="2">
+                        <Button
+                          size="1"
+                          variant="ghost"
+                          onClick={handleSelectAllInstances}
+                          disabled={!cachedData || cachedData.instances.length === 0}
+                        >
+                          All
+                        </Button>
+                        <Button
+                          size="1"
+                          variant="ghost"
+                          onClick={handleClearAllInstances}
+                          disabled={!cachedData || cachedData.instances.length === 0}
+                        >
+                          None
+                        </Button>
+                      </Flex>
+                    </Flex>
+
+                    {!cachedData || cachedData.instances.length === 0 ? (
+                      <Text size="2" color="gray">
+                        No instances found. Configure server and click Refresh.
+                      </Text>
+                    ) : (
+                      <Flex direction="column" gap="2">
+                        {cachedData.instances.map((instance) => (
+                          <Flex key={instance.id} align="center" justify="between">
+                            <Text size="2">{instance.name}</Text>
+                            <Switch
+                              size="1"
+                              checked={enabledInstanceSet.has(instance.id)}
+                              onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
+                            />
+                          </Flex>
+                        ))}
+                      </Flex>
+                    )}
+
+                  </Flex>
+                </Card>
+
+                <Card>
+                  <Flex direction="column" gap="3">
+                    <Heading size="3">Save paths</Heading>
+                    <Text size="2" color="gray">
+                      One absolute path per line. Each path is added to every instance in the context menu.
+                    </Text>
+                    <TextArea
+                      size="2"
+                      rows={4}
+                      value={savePathsText}
+                      onChange={(e) => handleSavePathsChange(e.target.value)}
+                      onBlur={handleSavePathsBlur}
+                      placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
+                      spellCheck={false}
+                    />
+                  </Flex>
+                </Card>
+
+                <Card>
+                  <Flex direction="column" gap="3">
+                    <Heading size="3">Torrent Settings</Heading>
+
+                    <Flex justify="between" align="center">
+                      <Text size="2">Add as paused</Text>
+                      <Switch checked={paused} onCheckedChange={handlePausedChange} />
+                    </Flex>
+
+                    <Flex justify="between" align="center">
+                      <Text size="2">Skip recheck</Text>
+                      <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
+                    </Flex>
+
+                  </Flex>
+                </Card>
               </Flex>
 
-              {needsPermission && (
-                <Flex direction="column" gap="2">
-                  <Text size="2" color="red">
-                    qui needs permission to reach {savedConnection.url}. Grant access to reconnect.
-                  </Text>
-                  <Button color="red" onClick={handleSave}>
-                    Grant access
+            <Flex direction="column" gap="3">
+              <Flex justify="between" align="center" gap="3">
+                <Heading size="3">Favorites</Heading>
+                <Flex align="center" gap="2" style={{ flex: 1 }}>
+                  <TextField.Root
+                    size="2"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    placeholder="Filter..."
+                    style={{ flex: 1 }}
+                  >
+                    <TextField.Slot>
+                      <MagnifyingGlassIcon height="14" width="14" />
+                    </TextField.Slot>
+                  </TextField.Root>
+                  <Button
+                    variant="soft"
+                    size="2"
+                    onClick={handleRefresh}
+                    disabled={status === 'saving' || status === 'refreshing'}
+                  >
+                    <ReloadIcon />
+                    Refresh
                   </Button>
                 </Flex>
-              )}
-
-              <Flex gap="3">
-                <Button onClick={handleSave} disabled={status === 'saving'}>
-                  Save
-                </Button>
-                <Button
-                  variant="soft"
-                  onClick={handleTest}
-                  disabled={status === 'saving' || status === 'testing' || isDirty}
-                >
-                  Test Connection
-                </Button>
               </Flex>
-              {isDirty && (
-                <Text size="1" color="gray">
-                  Save settings to enable connection testing.
-                </Text>
-              )}
+
+              <Flex align="center" gap="2" px="2">
+                <Switch size="1" checked={favsOnly} onCheckedChange={handleFavsOnlyChange} />
+                <Text size="1" color="gray">Only show favorites in context menu</Text>
+              </Flex>
 
               {message && (
-                <Text size="2" color={statusColor()}>
+                <Text size="2" color={statusColor()} style={{ padding: '0 8px' }}>
                   {message}
                 </Text>
               )}
 
-              <Text size="1" color="gray">
-                Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
-              </Text>
+              <ScrollArea className="options-favorites-scroll">
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
+                  </Text>
+                ) : enabledInstances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances selected. Enable at least one instance in Menu.
+                  </Text>
+                ) : filteredInstances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No matches for "{filter}"
+                  </Text>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {filteredInstances.map((instance) => {
+                      const categories = filteredCategories(instance.id);
+                      const allCategories = cachedData.categoriesByInstance[instance.id] || [];
+                      const isExpanded = expandedInstances.has(instance.id);
+                      const rows = [{ category: '' }, ...categories.map((cat) => ({ category: cat.name }))];
+
+                      return (
+                        <Flex key={instance.id} direction="column">
+                          <Flex
+                            align="center"
+                            gap="2"
+                            py="2"
+                            px="2"
+                            onClick={() => toggleExpanded(instance.id)}
+                            className="options-instance-header"
+                          >
+                            {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                            <Text size="2" weight="medium" style={{ flex: 1 }}>
+                              {instance.name}
+                            </Text>
+                            <Badge size="1" variant="soft" color="gray">
+                              {allCategories.length + 1}
+                            </Badge>
+                          </Flex>
+
+                          {isExpanded && (
+                            <Flex direction="column" pl="6">
+                              {rows.map((row) => (
+                                <Flex
+                                  key={`${instance.id}-${row.category}`}
+                                  align="center"
+                                  justify="between"
+                                  py="1"
+                                  px="2"
+                                  className="options-category-row"
+                                >
+                                  <Text size="2" color="gray">
+                                    {row.category || '(No category)'}
+                                  </Text>
+                                  <IconButton
+                                    variant="ghost"
+                                    size="1"
+                                    onClick={() => toggle(instance.id, row.category)}
+                                  >
+                                    {isFavorite(favs, instance.id, row.category)
+                                      ? <StarFilledIcon color="var(--yellow-9)" />
+                                      : <StarIcon />
+                                    }
+                                  </IconButton>
+                                </Flex>
+                              ))}
+                            </Flex>
+                          )}
+                        </Flex>
+                      );
+                    })}
+                  </Flex>
+                )}
+              </ScrollArea>
             </Flex>
-          </Card>
+            </Grid>
+          </Tabs.Content>
 
-          {/* Torrent Settings */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Torrent Settings</Heading>
+          <Tabs.Content value="page-checks">
+            <Box style={{ maxWidth: 640 }}>
+              <PageChecks />
+            </Box>
+          </Tabs.Content>
 
-              <Flex justify="between" align="center">
-                <Text size="2">Add as paused</Text>
-                <Switch checked={paused} onCheckedChange={handlePausedChange} />
-              </Flex>
+          <Tabs.Content value="support">
+            <Flex direction="column" gap="4" style={{ maxWidth: 440 }}>
+              <Flex direction="column" gap="3" pt="2">
+                <Heading size="2" color="gray">Support</Heading>
 
-              <Flex justify="between" align="center">
-                <Text size="2">Skip recheck</Text>
-                <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
-              </Flex>
-
-            </Flex>
-          </Card>
-
-          {/* Save paths */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Save paths</Heading>
-              <Text size="2" color="gray">
-                One absolute path per line. Each path is added to every instance in the context menu.
-              </Text>
-              <TextArea
-                size="2"
-                rows={4}
-                value={savePathsText}
-                onChange={(e) => handleSavePathsChange(e.target.value)}
-                onBlur={handleSavePathsBlur}
-                placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
-                spellCheck={false}
-              />
-            </Flex>
-          </Card>
-
-          {/* Menu Settings */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Menu</Heading>
-
-              <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
-              <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
-
-              <Flex justify="between" align="center">
-                <Text size="2">Instances in context menu</Text>
-                <Flex align="center" gap="2">
-                  <Button
-                    size="1"
-                    variant="ghost"
-                    onClick={handleSelectAllInstances}
-                    disabled={!cachedData || cachedData.instances.length === 0}
-                  >
-                    All
-                  </Button>
-                  <Button
-                    size="1"
-                    variant="ghost"
-                    onClick={handleClearAllInstances}
-                    disabled={!cachedData || cachedData.instances.length === 0}
-                  >
-                    None
-                  </Button>
-                </Flex>
-              </Flex>
-
-              {!cachedData || cachedData.instances.length === 0 ? (
-                <Text size="2" color="gray">
-                  No instances found. Configure server and click Refresh.
-                </Text>
-              ) : (
                 <Flex direction="column" gap="2">
-                  {cachedData.instances.map((instance) => (
-                    <Flex key={instance.id} align="center" justify="between">
-                      <Text size="2">{instance.name}</Text>
-                      <Switch
-                        size="1"
-                        checked={enabledInstanceSet.has(instance.id)}
-                        onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
-                      />
+                  <Flex asChild align="center" gap="2">
+                    <a href="https://github.com/sponsors/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <GitHubLogoIcon />
+                      <Text size="2">GitHub Sponsors</Text>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
+                  </Flex>
+                  <Flex asChild align="center" gap="2">
+                    <a href="https://buymeacoffee.com/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <CoffeeIcon />
+                      <Text size="2">Buy Me a Coffee</Text>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
+                  </Flex>
+                </Flex>
+
+                <Flex direction="column" gap="2">
+                  {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
+                    <Flex key={label} align="center" gap="2">
+                      <Icon />
+                      <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
+                      <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                        {address}
+                      </Text>
+                      <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
+                        {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
+                      </IconButton>
                     </Flex>
                   ))}
                 </Flex>
-              )}
-
-            </Flex>
-          </Card>
-
-          <PageChecks />
-
-          {/* Support - demoted, no Card wrapper */}
-          <Flex direction="column" gap="3" pt="2">
-            <Heading size="2" color="gray">Support</Heading>
-
-            <Flex direction="column" gap="2">
-              <Flex asChild align="center" gap="2">
-                <a href="https://github.com/sponsors/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <GitHubLogoIcon />
-                  <Text size="2">GitHub Sponsors</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
               </Flex>
-              <Flex asChild align="center" gap="2">
-                <a href="https://buymeacoffee.com/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <CoffeeIcon />
-                  <Text size="2">Buy Me a Coffee</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
-              </Flex>
-            </Flex>
 
-            <Flex direction="column" gap="2">
-              {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
-                <Flex key={label} align="center" gap="2">
-                  <Icon />
-                  <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
-                  <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                    {address}
-                  </Text>
-                  <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
-                    {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
-                  </IconButton>
+              <Flex direction="column" gap="3" pt="2">
+                <Heading size="2" color="gray">Community</Heading>
+
+                <Flex direction="column" gap="2">
+                  <Flex asChild align="center" gap="2">
+                    <a href="https://discord.autobrr.com/qui" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <DiscordIcon />
+                      <Text size="2">Discord</Text>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
+                  </Flex>
                 </Flex>
-              ))}
-            </Flex>
-          </Flex>
-
-          {/* Community - demoted, no Card wrapper */}
-          <Flex direction="column" gap="3" pt="2">
-            <Heading size="2" color="gray">Community</Heading>
-
-            <Flex direction="column" gap="2">
-              <Flex asChild align="center" gap="2">
-                <a href="https://discord.autobrr.com/qui" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <DiscordIcon />
-                  <Text size="2">Discord</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
               </Flex>
             </Flex>
-          </Flex>
-        </Flex>
-
-        {/* Right Column - Favorites */}
-        <Flex direction="column" gap="3">
-          <Flex justify="between" align="center" gap="3">
-            <Heading size="3">Favorites</Heading>
-            <Flex align="center" gap="2" style={{ flex: 1 }}>
-              <TextField.Root
-                size="2"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter..."
-                style={{ flex: 1 }}
-              >
-                <TextField.Slot>
-                  <MagnifyingGlassIcon height="14" width="14" />
-                </TextField.Slot>
-              </TextField.Root>
-              <Button
-                variant="soft"
-                size="2"
-                onClick={handleRefresh}
-                disabled={status === 'saving' || status === 'refreshing'}
-              >
-                <ReloadIcon />
-                Refresh
-              </Button>
-            </Flex>
-          </Flex>
-
-          <Flex align="center" gap="2" px="2">
-            <Switch size="1" checked={favsOnly} onCheckedChange={handleFavsOnlyChange} />
-            <Text size="1" color="gray">Only show favorites in context menu</Text>
-          </Flex>
-
-          <ScrollArea className="options-favorites-scroll">
-            {!cachedData || cachedData.instances.length === 0 ? (
-              <Text size="2" color="gray">
-                No instances found. Configure server and click Refresh.
-              </Text>
-            ) : enabledInstances.length === 0 ? (
-              <Text size="2" color="gray">
-                No instances selected. Enable at least one instance in Menu.
-              </Text>
-            ) : filteredInstances.length === 0 ? (
-              <Text size="2" color="gray">
-                No matches for "{filter}"
-              </Text>
-            ) : (
-              <Flex direction="column" gap="2">
-                {filteredInstances.map((instance) => {
-                  const categories = filteredCategories(instance.id);
-                  const allCategories = cachedData.categoriesByInstance[instance.id] || [];
-                  const isExpanded = expandedInstances.has(instance.id);
-                  const rows = [{ category: '' }, ...categories.map((cat) => ({ category: cat.name }))];
-
-                  return (
-                    <Flex key={instance.id} direction="column">
-                      {/* Instance header */}
-                      <Flex
-                        align="center"
-                        gap="2"
-                        py="2"
-                        px="2"
-                        onClick={() => toggleExpanded(instance.id)}
-                        className="options-instance-header"
-                      >
-                        {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                        <Text size="2" weight="medium" style={{ flex: 1 }}>
-                          {instance.name}
-                        </Text>
-                        <Badge size="1" variant="soft" color="gray">
-                          {allCategories.length + 1}
-                        </Badge>
-                      </Flex>
-
-                      {/* Category rows */}
-                      {isExpanded && (
-                        <Flex direction="column" pl="6">
-                          {rows.map((row) => (
-                            <Flex
-                              key={`${instance.id}-${row.category}`}
-                              align="center"
-                              justify="between"
-                              py="1"
-                              px="2"
-                              className="options-category-row"
-                            >
-                              <Text size="2" color="gray">
-                                {row.category || '(No category)'}
-                              </Text>
-                              <IconButton
-                                variant="ghost"
-                                size="1"
-                                onClick={() => toggle(instance.id, row.category)}
-                              >
-                                {isFavorite(favs, instance.id, row.category)
-                                  ? <StarFilledIcon color="var(--yellow-9)" />
-                                  : <StarIcon />
-                                }
-                              </IconButton>
-                            </Flex>
-                          ))}
-                        </Flex>
-                      )}
-                    </Flex>
-                  );
-                })}
-              </Flex>
-            )}
-          </ScrollArea>
-        </Flex>
-      </Grid>
+          </Tabs.Content>
+        </Box>
+      </Tabs.Root>
     </Box>
   );
 }

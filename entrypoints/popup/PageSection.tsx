@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Flex, Switch, Text } from '@radix-ui/themes';
 import { browser } from 'wxt/browser';
 import { sendToBackground } from '@/lib/messaging';
+import { openOptions } from './open-options';
 import {
   lastPick,
   PAGE_CHECK_SCRIPT_FILE,
@@ -168,7 +169,7 @@ export function PageSection() {
         {refused && (
           <Text size="1" style={{ color: 'var(--color-muted)', lineHeight: 1.5 }}>
             Badges for .torrent links need an API key with cross-seed access.{' '}
-            <a href="#" onClick={(e) => { e.preventDefault(); browser.runtime.openOptionsPage(); }} style={{ color: 'var(--color-primary)' }}>
+            <a href="#" onClick={(e) => { e.preventDefault(); openOptions('server'); }} style={{ color: 'var(--color-primary)' }}>
               Open settings
             </a>
           </Text>

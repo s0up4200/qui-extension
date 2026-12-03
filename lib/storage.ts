@@ -104,3 +104,7 @@ export const oneTimePathPending = storage.defineItem<OneTimePathPending | null>(
 
 // Session area: memory only, gone when the browser closes, and out of reach of content scripts.
 export const pageMatches = storage.defineItem<CacheEntries | null>('session:pageMatches', { fallback: null });
+
+export type OptionsTab = 'server' | 'menu' | 'page-checks' | 'support';
+
+export const wantedOptionsTab = storage.defineItem<OptionsTab | null>('session:wantedOptionsTab', { fallback: null });

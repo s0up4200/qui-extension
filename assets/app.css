@@ -111,7 +111,7 @@ body {
 }
 
 .options-favorites-scroll {
-  max-height: calc(100vh - 120px);
+  max-height: calc(100vh - 190px);
 }
 
 .options-instance-header {

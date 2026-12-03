@@ -11,6 +11,7 @@
 - Docs: GLOSSARY.md adds page check, page badge, automatic site, and name selector, alongside ADR 0002 ("A page check never downloads a torrent file") (#62).
 
 ### Changed
+- Options: the settings page has four tabs, Server, Menu, Page checks, and Support, in place of one long page. It opens on Server until a server is connected, then on Menu. The heart in the popup opens Support. The result of Refresh shows under the Favorites heading.
 - Popup: the support and settings buttons sit in the top row, beside "qui", above the page controls. The hover text of "Badges missing?" says what to do: click one release name on the page, so the extension knows where this site puts them.
 - Release: each release opens with a few Highlights. They lead the GitHub release, which stays a draft until the stores have the new version, and they are the Firefox release notes, so those stay short.
 - Errors: a notice, the cross-seed window, and the "Other path…" window now show the same clear text as the options page (#57). For example, a wrong API key shows "Unauthorized (401). Check the API key and Basic Auth credentials." in place of "HTTP 401: …". A 403, a server that does not answer, and a timeout also get a clear text. Other errors keep the text of qui.

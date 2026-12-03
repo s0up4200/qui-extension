@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Text, Flex, Box, IconButton, ScrollArea } from '@radix-ui/themes';
 import { StarFilledIcon, StarIcon, GearIcon, HeartFilledIcon } from '@radix-ui/react-icons';
-import { browser } from 'wxt/browser';
 import {
   favorites,
   favoritesOnly,
@@ -15,10 +14,7 @@ import { MISSING_HOST_PERMISSION } from '@/lib/permissions';
 import { connectionState, type ConnectionState } from '@/lib/connection';
 import type { Favorite, CacheData } from '@/lib/storage';
 import { PageSection } from './PageSection';
-
-function openOptions() {
-  browser.runtime.openOptionsPage();
-}
+import { openOptions } from './open-options';
 
 function TitleBar() {
   return (
@@ -28,7 +24,7 @@ function TitleBar() {
         <IconButton
           variant="ghost"
           size="1"
-          onClick={openOptions}
+          onClick={() => openOptions('support')}
           title="Support"
           style={{ color: 'var(--red-9, #e5484d)' }}
         >
@@ -37,7 +33,7 @@ function TitleBar() {
         <IconButton
           variant="ghost"
           size="1"
-          onClick={openOptions}
+          onClick={() => openOptions()}
           title="Settings"
           style={{ color: 'var(--color-muted)' }}
         >
