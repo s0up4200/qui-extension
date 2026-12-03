@@ -283,6 +283,12 @@ async function pushClickTargets(site: string): Promise<void> {
   await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
 }
 
+async function stopPageChecks(): Promise<void> {
+  const message: PageCheckMessage = { type: 'page-check-stop' };
+  const tabs = await browser.tabs.query({});
+  await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
+}
+
 function pushToAutomaticSites(): void {
   pageCheckSites.getValue()
     .then((sites) => Promise.allSettled(Object.entries(sites).filter(([, s]) => s.automatic).map(([site]) => pushClickTargets(site))))
@@ -318,6 +324,7 @@ const pages: PageDeps = {
     return oneSiteChangeAtATime(async () => {
       await pageChecks.setValue(on);
       await registerAutomaticSites();
+      if (!on) await stopPageChecks();
     });
   },
   wantAutomaticSite(site) {

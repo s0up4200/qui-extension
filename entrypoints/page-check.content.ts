@@ -11,7 +11,8 @@ export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: st
 export type PageCheckMessage =
   | { type: 'page-check-added'; url: string }
   | { type: 'page-check-pick' }
-  | { type: 'page-check-targets'; choices: ClickChoice[] };
+  | { type: 'page-check-targets'; choices: ClickChoice[] }
+  | { type: 'page-check-stop' };
 
 export default defineContentScript({
   registration: 'runtime',
@@ -48,6 +49,8 @@ export default defineContentScript({
         check.recheckLink(message.url);
       } else if (message?.type === 'page-check-targets') {
         check.setClickChoices(message.choices);
+      } else if (message?.type === 'page-check-stop') {
+        stop();
       } else if (message?.type === 'page-check-pick') {
         sendResponse(true);
         void check.pick()
@@ -55,11 +58,12 @@ export default defineContentScript({
           .catch((err) => console.error('Could not save the release name pick:', err));
       }
     };
-    browser.runtime.onMessage.addListener(onMessage);
-    ctx.onInvalidated(() => {
+    const stop = () => {
       browser.runtime.onMessage.removeListener(onMessage);
       check.stop();
-    });
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    ctx.onInvalidated(stop);
 
     return check.ready.then(
       (summary): PageCheckRun => ({ ok: true, ...summary }),
