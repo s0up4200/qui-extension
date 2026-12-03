@@ -50,6 +50,28 @@ body {
   transform: scale(0.9);
 }
 
+.favorites-toggle {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.favorites-toggle:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.favorites-toggle:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
 .target-remove {
   all: unset;
   display: flex;
