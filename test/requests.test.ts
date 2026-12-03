@@ -294,7 +294,7 @@ describe('the page checks switch', () => {
 
 describe('page clicks', () => {
   const page = { tabId: 4, frameId: 2, url: 'https://tracker.test/torrents', contentScript: true };
-  const link = { tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7' };
+  const link = { tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7', pageUrl: page.url };
   const crossSeed: ClickChoice = { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' };
   const otherPath: ClickChoice = { kind: 'other-path', instanceId: '1', label: 'Other path…', instance: 'seedbox' };
   const add = (category: string, gone = false, instanceId = '1'): ClickChoice =>

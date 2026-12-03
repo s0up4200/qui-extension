@@ -51,6 +51,11 @@ export function blobFromTorrentFile(file: TorrentFileData): Blob {
 }
 
 /** The `dn` of a magnet link, or `info.name` of a .torrent file. Empty text when it has none or the file is broken. */
+export function addedNotice(name: string, instance: string, target: string, pageUrl?: string): string {
+  const from = pageUrl ? `, from ${new URL(pageUrl).hostname}` : '';
+  return `Added ${name || 'the torrent'} to ${instance}${target ? ` / ${target}` : ''}${from}`;
+}
+
 export function torrentName(torrent: string | TorrentFileData): string {
   if (typeof torrent === 'string') {
     return new URL(torrent).searchParams.get('dn') ?? '';

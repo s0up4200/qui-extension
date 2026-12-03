@@ -46,6 +46,7 @@ export interface PageLink {
   tabId: number;
   frameId: number;
   linkUrl: string;
+  pageUrl?: string;
 }
 
 export interface PageDeps {
@@ -115,7 +116,7 @@ export function errorMessage(err: unknown): string {
 function pageLink(linkUrl: string, sender: RequestSender): PageLink {
   if (sender.tabId === undefined) throw new Error('A click must come from a tab');
   if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
-  return { tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl };
+  return { tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl, pageUrl: sender.url };
 }
 
 export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {

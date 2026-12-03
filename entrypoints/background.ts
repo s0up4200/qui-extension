@@ -36,7 +36,7 @@ import type { PageCheckMessage } from './page-check.content';
 import { refreshCache, type RefreshResult } from '@/lib/cache';
 import { rebuildMenus } from '@/lib/menus';
 import { parseMenuId } from '@/lib/menu-id';
-import { fetchTorrentInPage, torrentName } from '@/lib/torrent-file';
+import { addedNotice, fetchTorrentInPage, torrentName } from '@/lib/torrent-file';
 import {
   cachedData,
   addPaused,
@@ -155,7 +155,7 @@ async function addLink(url: string, link: PageLink | undefined, instanceId: stri
       name = torrentName(file);
     }
     await answers.clear();
-    notify('Torrent Added', `Added ${name || 'the torrent'} to ${instanceName}${target ? ' / ' + target : ''}`);
+    notify('Torrent Added', addedNotice(name, instanceName, target, link?.pageUrl));
     if (link) await pageAdded(link);
   } catch (err) {
     notify('Failed to Add Torrent', errorMessage(err));
