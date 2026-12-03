@@ -14,6 +14,8 @@ const NO_SETTINGS: SiteSettings = { automatic: false, nameSelector: '', clickTar
 
 export type PickOutcome = { site: string } & PickResult;
 
+export const pageChecks = storage.defineItem<boolean>('local:pageChecks', { fallback: false });
+
 export const pageCheckSites = storage.defineItem<Record<string, SiteSettings>>('local:pageCheckSites', {
   fallback: {},
 });

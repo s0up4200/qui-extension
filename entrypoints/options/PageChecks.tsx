@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, Card, Flex, Heading, Text, TextField } from '@radix-ui/themes';
+import { Badge, Button, Card, Flex, Heading, Switch, Text, TextField } from '@radix-ui/themes';
 import { sendToBackground } from '@/lib/messaging';
-import { allSiteSettings, pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
+import { allSiteSettings, pageChecks, pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
 import { ClickTargetPicker } from '@/components/ClickTargetPicker';
 import { errorMessage } from '@/lib/requests';
 
@@ -85,7 +85,14 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
 }
 
 export function PageChecks() {
+  const [on, setOn] = useState(false);
   const [sites, setSites] = useState<Record<string, SiteSettings>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    pageChecks.getValue().then(setOn);
+    return pageChecks.watch(setOn);
+  }, []);
 
   useEffect(() => {
     allSiteSettings().then(setSites);
@@ -94,19 +101,36 @@ export function PageChecks() {
     });
   }, []);
 
+  async function toggle(next: boolean) {
+    setError(null);
+    try {
+      await sendToBackground({ type: 'set-page-checks', on: next });
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
   const entries = Object.entries(sites).sort(([a], [b]) => a.localeCompare(b));
 
   return (
     <Card>
       <Flex direction="column" gap="3">
-        <Heading size="3">Page checks</Heading>
-        {entries.length === 0 ? (
+        <Flex justify="between" align="center">
+          <Heading size="3">Page checks</Heading>
+          <Switch checked={on} onCheckedChange={toggle} />
+        </Flex>
+        {!on ? (
+          <Text size="2" color="gray">
+            Mark the torrents that qui already has on tracker pages, and add one with a click. While this is off, no page is checked.
+          </Text>
+        ) : entries.length === 0 ? (
           <Text size="2" color="gray">
             No sites yet. On a tracker page, open the popup to check that site automatically or to pick where its release names are.
           </Text>
         ) : (
           entries.map(([site, settings]) => <SiteRow key={site} site={site} settings={settings} />)
         )}
+        {error && <Text size="1" color="red">{error}</Text>}
       </Flex>
     </Card>
   );

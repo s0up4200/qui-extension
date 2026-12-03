@@ -43,6 +43,8 @@ test('a page request reaches its handler in the background and keeps the error k
       serverUrl: unused,
       openTab: unused,
       openCrossSeed: unused,
+      pageChecksOn: unused,
+      setPageChecks: unused,
       wantAutomaticSite: unused,
       setAutomaticSite: unused,
       setNameSelector: unused,

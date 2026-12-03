@@ -5,6 +5,7 @@ import { sendToBackground } from '@/lib/messaging';
 import {
   lastPick,
   PAGE_CHECK_SCRIPT_FILE,
+  pageChecks,
   siteOf,
   sitePattern,
   siteSettings,
@@ -49,6 +50,7 @@ export function PageSection() {
   useEffect(() => {
     async function load() {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!(await pageChecks.getValue())) return;
       const tabSite = siteOf(tab?.url);
       setTabId(tab?.id ?? null);
       setSite(tabSite);

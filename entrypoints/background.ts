@@ -17,19 +17,19 @@ import {
   type AddTorrentOptions,
 } from '@/lib/api';
 import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } from '@/lib/messaging';
-import { createRequestHandlers, errorMessage, type PageDeps, type PageLink } from '@/lib/requests';
+import { createRequestHandlers, errorMessage, PAGE_CHECKS_OFF, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
 import { clickChoices, type ClickChoice } from '@/lib/click-targets';
 import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
 import {
   lastPick,
   PAGE_CHECK_SCRIPT_FILE,
+  pageChecks,
   pageCheckSites,
   sitePattern,
   siteOf,
   siteSettings,
   updateSite,
-  updateSites,
   wantedAutomaticSite,
 } from '@/lib/page-check-sites';
 import type { PageCheckMessage } from './page-check.content';
@@ -227,14 +227,10 @@ async function hasSiteAccess(site: string): Promise<boolean> {
 }
 
 async function registerAutomaticSites(): Promise<void> {
+  const on = await pageChecks.getValue();
   const automatic = Object.entries(await pageCheckSites.getValue()).filter(([, s]) => s.automatic).map(([site]) => site);
-  const allowed = await Promise.all(automatic.map(hasSiteAccess));
-  const lost = automatic.filter((_, i) => !allowed[i]);
-  if (lost.length) {
-    await updateSites((sites) => {
-      for (const site of lost) sites[site] = { ...sites[site]!, automatic: false };
-    });
-  }
+  const allowed = await Promise.all(automatic.map(async (site) => on && await hasSiteAccess(site)));
+  for (const site of automatic.filter((_, i) => !allowed[i])) await turnOffSite(site);
   const matches = automatic.filter((_, i) => allowed[i]).map(sitePattern);
   const registered = await browser.scripting.getRegisteredContentScripts({ ids: [PAGE_CHECK_SCRIPT] });
   if (registered.length) await browser.scripting.unregisterContentScripts({ ids: [PAGE_CHECK_SCRIPT] });
@@ -250,6 +246,7 @@ async function registerAutomaticSites(): Promise<void> {
 }
 
 async function turnOnSite(site: string): Promise<void> {
+  if (!(await pageChecks.getValue())) throw new Error(PAGE_CHECKS_OFF);
   if ((await siteSettings(site)).automatic) return;
   await updateSite(site, { automatic: true });
   const tabs = (await browser.tabs.query({ active: true })).filter((tab) => tab.id !== undefined && siteOf(tab.url) === site);
@@ -260,7 +257,7 @@ async function turnOnSite(site: string): Promise<void> {
 function syncAutomaticSites(trigger: string): void {
   oneSiteChangeAtATime(async () => {
     const wanted = await wantedAutomaticSite.getValue();
-    if (wanted && await hasSiteAccess(wanted)) {
+    if (wanted && await pageChecks.getValue() && await hasSiteAccess(wanted)) {
       await wantedAutomaticSite.removeValue();
       await turnOnSite(wanted);
     }
@@ -313,6 +310,15 @@ const pages: PageDeps = {
   },
   async openCrossSeed(link, instanceId) {
     await openCrossSeedPicker(() => link, link.linkUrl, instanceId);
+  },
+  pageChecksOn() {
+    return pageChecks.getValue();
+  },
+  setPageChecks(on) {
+    return oneSiteChangeAtATime(async () => {
+      await pageChecks.setValue(on);
+      await registerAutomaticSites();
+    });
   },
   wantAutomaticSite(site) {
     return oneSiteChangeAtATime(() => wantedAutomaticSite.setValue(site));

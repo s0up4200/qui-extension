@@ -4,7 +4,15 @@ import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
-import { createRequestHandlers, handleRequest, requestSender, type RequestDeps, type RequestSender } from '../lib/requests';
+import {
+  CONTENT_SCRIPT_REQUESTS,
+  createRequestHandlers,
+  handleRequest,
+  PAGE_CHECKS_OFF,
+  requestSender,
+  type RequestDeps,
+  type RequestSender,
+} from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
 import type { ClickChoice } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
@@ -82,6 +90,8 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     serverUrl: async () => 'https://qui.test',
     openTab: unused,
     openCrossSeed: unused,
+    pageChecksOn: async () => true,
+    setPageChecks: unused,
     wantAutomaticSite: unused,
     setAutomaticSite: unused,
     setNameSelector: unused,
@@ -253,6 +263,32 @@ describe('a content script', () => {
     expect(await handleRequest(handlers, { type: 'save-pick', result: { ok: false, reason: 'cancelled' } }, page))
       .toEqual({ success: true, data: undefined });
     expect(saved).toEqual([['https://tracker.test/torrents', { ok: false, reason: 'cancelled' }]]);
+  });
+
+  test('gets no answer while page checks are off', async () => {
+    const { handlers } = setup({ pages: pages({ pageChecksOn: async () => false }) });
+    const page = { tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true };
+
+    for (const type of CONTENT_SCRIPT_REQUESTS) {
+      expect(await handleRequest(handlers, { type }, page)).toEqual({
+        success: false, error: { kind: 'other', message: PAGE_CHECKS_OFF },
+      });
+    }
+  });
+});
+
+describe('the page checks switch', () => {
+  test('forgets the answers of qui when it turns off', async () => {
+    const turned: boolean[] = [];
+    const { handlers, answers } = setup({ pages: pages({ setPageChecks: async (on) => { turned.push(on); } }) });
+    await answers.lookup().write([['x', 1]]);
+
+    await handleRequest(handlers, { type: 'set-page-checks', on: true });
+    expect((await answers.lookup().read(['x'])).size).toBe(1);
+    await handleRequest(handlers, { type: 'set-page-checks', on: false });
+
+    expect((await answers.lookup().read(['x'])).size).toBe(0);
+    expect(turned).toEqual([true, false]);
   });
 });
 

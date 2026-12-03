@@ -53,6 +53,8 @@ export interface PageDeps {
   serverUrl(): Promise<string>;
   openTab(url: string): Promise<void>;
   openCrossSeed(link: PageLink, instanceId: string): Promise<void>;
+  pageChecksOn(): Promise<boolean>;
+  setPageChecks(on: boolean): Promise<void>;
   wantAutomaticSite(site: string): Promise<void>;
   setAutomaticSite(site: string, on: boolean): Promise<void>;
   setNameSelector(site: string, nameSelector: string): Promise<void>;
@@ -73,6 +75,7 @@ export interface ReleaseCheck {
 
 export type NameChecks = 'allowed' | 'refused' | 'no-instances';
 
+export const PAGE_CHECKS_OFF = 'Page checks are off. Turn them on in the extension options.';
 const NAME_CHECKS_REFUSED = 'name-checks-refused';
 const RELEASE_NAME_MAX = 300;
 
@@ -174,7 +177,14 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     return badges;
   }
 
-  return {
+  function whilePageChecksOn(handler: (...args: never[]) => Promise<unknown>) {
+    return async (...args: never[]) => {
+      if (!(await pages.pageChecksOn())) throw new Error(PAGE_CHECKS_OFF);
+      return handler(...args);
+    };
+  }
+
+  const handlers = {
     'save-connection': async (connection: Connection) => {
       await answers.clear();
       return saveConnection(connection, refresh);
@@ -289,12 +299,19 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     ) => {
       return pages.openCrossSeed(pageLink(linkUrl, sender), instanceId);
     },
+    'set-page-checks': async ({ on }: { on: boolean }) => {
+      await pages.setPageChecks(on);
+      if (!on) await answers.clear();
+    },
     'want-automatic-site': ({ site }: { site: string }) => pages.wantAutomaticSite(site),
     'set-automatic-site': ({ site, on }: { site: string; on: boolean }) => pages.setAutomaticSite(site, on),
     'set-name-selector': ({ site, nameSelector }: { site: string; nameSelector: string }) =>
       pages.setNameSelector(site, nameSelector),
     'remove-site': ({ site }: { site: string }) => pages.removeSite(site),
   };
+  const pageCheckRequests: ReadonlySet<string> = new Set(CONTENT_SCRIPT_REQUESTS);
+  return Object.fromEntries(Object.entries(handlers).map(([name, handler]): [string, unknown] =>
+    [name, pageCheckRequests.has(name) ? whilePageChecksOn(handler) : handler])) as typeof handlers;
 }
 
 export type RequestHandlers = ReturnType<typeof createRequestHandlers>;
