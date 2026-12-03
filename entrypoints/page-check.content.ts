@@ -4,10 +4,15 @@ import { sendToBackground } from '@/lib/messaging';
 import { startPageCheck, type PageSummary } from '@/lib/page-check';
 import { fileListAddress } from '@/lib/page-layouts';
 import { errorMessage, type RequestResult } from '@/lib/requests';
+import type { ClickChoice } from '@/lib/click-targets';
 
 export type PageCheckRun = ({ ok: true } & PageSummary) | { ok: false; error: string };
 
-export type PageCheckMessage = { type: 'page-check-added'; url: string } | { type: 'page-check-pick' };
+export type PageCheckMessage =
+  | { type: 'page-check-added'; url: string }
+  | { type: 'page-check-pick' }
+  | { type: 'page-check-targets'; choices: ClickChoice[] }
+  | { type: 'page-check-stop' };
 
 export default defineContentScript({
   registration: 'runtime',
@@ -42,6 +47,10 @@ export default defineContentScript({
     const onMessage = (message: PageCheckMessage, _sender: unknown, sendResponse: (response: true) => void) => {
       if (message?.type === 'page-check-added') {
         check.recheckLink(message.url);
+      } else if (message?.type === 'page-check-targets') {
+        check.setClickChoices(message.choices);
+      } else if (message?.type === 'page-check-stop') {
+        stop();
       } else if (message?.type === 'page-check-pick') {
         sendResponse(true);
         void check.pick()
@@ -49,11 +58,12 @@ export default defineContentScript({
           .catch((err) => console.error('Could not save the release name pick:', err));
       }
     };
-    browser.runtime.onMessage.addListener(onMessage);
-    ctx.onInvalidated(() => {
+    const stop = () => {
       browser.runtime.onMessage.removeListener(onMessage);
       check.stop();
-    });
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    ctx.onInvalidated(stop);
 
     return check.ready.then(
       (summary): PageCheckRun => ({ ok: true, ...summary }),

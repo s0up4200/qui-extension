@@ -47,3 +47,7 @@ _Avoid_: enabled site, watched site
 **Name selector**:
 The per-site selector, picked by point and click or typed in the options page, that finds the release name in a torrent row.
 _Avoid_: name rule, site rule
+
+**Click target**:
+An instance and category that a plain click on a torrent's download link or magnet adds to, set per automatic site. With several, a chooser at the link asks which one, and offers "Cross-seed in qui" and "Other path…" too.
+_Avoid_: default target, click rule

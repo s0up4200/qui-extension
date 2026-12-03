@@ -4,8 +4,17 @@ import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
 import { createPendingCrossSeed, STALE_PICKER, type QuiCrossSeed } from '../lib/pending-cross-seed';
 import { createPendingOneTimePath, STALE_WINDOW } from '../lib/pending-one-time-path';
-import { createRequestHandlers, handleRequest, requestSender, type RequestDeps } from '../lib/requests';
+import {
+  CONTENT_SCRIPT_REQUESTS,
+  createRequestHandlers,
+  handleRequest,
+  PAGE_CHECKS_OFF,
+  requestSender,
+  type RequestDeps,
+  type RequestSender,
+} from '../lib/requests';
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
+import type { ClickChoice } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
 
 // The connection module keeps its settings in browser storage.
@@ -81,6 +90,8 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     serverUrl: async () => 'https://qui.test',
     openTab: unused,
     openCrossSeed: unused,
+    pageChecksOn: async () => true,
+    setPageChecks: unused,
     wantAutomaticSite: unused,
     setAutomaticSite: unused,
     setNameSelector: unused,
@@ -88,6 +99,10 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     pageAdded: async () => {},
     nameSelector: unused,
     savePick: unused,
+    clickChoices: async () => [],
+    openOtherPath: unused,
+    setClickTargets: unused,
+    addFromPage: unused,
     ...over,
   };
 }
@@ -239,6 +254,7 @@ describe('a content script', () => {
       { type: 'save-connection', url: 'https://evil.test', apiKey: 'x', authUsername: '', authPassword: '' },
       { type: 'remove-site', site: 'https://tracker.test' },
       { type: 'list-directories', instanceId: '1', dirPath: '/' },
+      { type: 'set-click-targets', site: 'https://tracker.test', targets: [{ instanceId: '1', category: 'movies' }] },
     ]) {
       expect(await handleRequest(handlers, request, page)).toEqual({
         success: false, error: { kind: 'other', message: 'A web page cannot send this request' },
@@ -247,6 +263,127 @@ describe('a content script', () => {
     expect(await handleRequest(handlers, { type: 'save-pick', result: { ok: false, reason: 'cancelled' } }, page))
       .toEqual({ success: true, data: undefined });
     expect(saved).toEqual([['https://tracker.test/torrents', { ok: false, reason: 'cancelled' }]]);
+  });
+
+  test('gets no answer while page checks are off', async () => {
+    const { handlers } = setup({ pages: pages({ pageChecksOn: async () => false }) });
+    const page = { tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true };
+
+    for (const type of CONTENT_SCRIPT_REQUESTS) {
+      expect(await handleRequest(handlers, { type }, page)).toEqual({
+        success: false, error: { kind: 'other', message: PAGE_CHECKS_OFF },
+      });
+    }
+  });
+});
+
+describe('the page checks switch', () => {
+  test('forgets the answers of qui when it turns off', async () => {
+    const turned: boolean[] = [];
+    const { handlers, answers } = setup({ pages: pages({ setPageChecks: async (on) => { turned.push(on); } }) });
+    await answers.lookup().write([['x', 1]]);
+
+    await handleRequest(handlers, { type: 'set-page-checks', on: true });
+    expect((await answers.lookup().read(['x'])).size).toBe(1);
+    await handleRequest(handlers, { type: 'set-page-checks', on: false });
+
+    expect((await answers.lookup().read(['x'])).size).toBe(0);
+    expect(turned).toEqual([true, false]);
+  });
+});
+
+describe('page clicks', () => {
+  const page = { tabId: 4, frameId: 2, url: 'https://tracker.test/torrents', contentScript: true };
+  const link = { tabId: 4, frameId: 2, linkUrl: 'https://tracker.test/dl/7', pageUrl: page.url };
+  const crossSeed: ClickChoice = { kind: 'cross-seed', instanceId: '1', label: 'Cross-seed in qui', instance: 'seedbox' };
+  const otherPath: ClickChoice = { kind: 'other-path', instanceId: '1', label: 'Other path…', instance: 'seedbox' };
+  const add = (category: string, gone = false, instanceId = '1'): ClickChoice =>
+    ({ kind: 'add', target: { instanceId, category }, gone, label: category, instance: 'seedbox' });
+
+  function clicks(choices: ClickChoice[]) {
+    const done: unknown[][] = [];
+    const asked: (string | undefined)[] = [];
+    const { handlers, notices } = setup({
+      pages: pages({
+        nameSelector: async () => '',
+        clickChoices: async (pageUrl) => {
+          asked.push(pageUrl);
+          return choices;
+        },
+        addFromPage: async (...args) => void done.push(['add', ...args]),
+        openCrossSeed: async (...args) => void done.push(['cross-seed', ...args]),
+        openOtherPath: async (...args) => void done.push(['other-path', ...args]),
+      }),
+    });
+    const choose = (choice: ClickChoice, linkUrl = link.linkUrl, sender: RequestSender = page) =>
+      handleRequest(handlers, { type: 'click-choice', linkUrl, choice }, sender);
+    return { handlers, notices, done, asked, choose };
+  }
+
+  test('a page check starts with the click choices of its site', async () => {
+    const choices = [crossSeed, add('movies')];
+    const { handlers, asked } = clicks(choices);
+
+    expect(await handleRequest(handlers, { type: 'start-page-check' }, page))
+      .toMatchObject({ success: true, data: { clickChoices: choices } });
+    expect(asked).toEqual(['https://tracker.test/torrents']);
+  });
+
+  test('a click choice runs for the link of its tab, with the instance and category that the site has', async () => {
+    const { choose, done, asked } = clicks([crossSeed, add('movies'), add('tv'), otherPath]);
+
+    const smuggled = { ...add('tv'), target: { instanceId: '1', category: 'tv', savePath: '/elsewhere' } } as unknown as ClickChoice;
+    for (const choice of [smuggled, crossSeed, otherPath]) {
+      expect(await choose({ ...choice, label: 'Anything the page says', instance: 'evil' })).toEqual({ success: true, data: undefined });
+    }
+
+    expect(done).toEqual([
+      ['add', link, { instanceId: '1', category: 'tv' }],
+      ['cross-seed', link, '1'],
+      ['other-path', link, '1'],
+    ]);
+    expect(asked).toEqual(Array(3).fill('https://tracker.test/torrents'));
+  });
+
+  test('a choice the site does not have runs nothing, and the notice asks for a new click', async () => {
+    const { choose, done, notices } = clicks([add('movies')]);
+
+    for (const choice of [add('tv'), add('movies', false, '2'), crossSeed, otherPath]) {
+      expect(await choose(choice)).toMatchObject({ success: false });
+    }
+
+    expect(done).toEqual([]);
+    expect(notices).toEqual(Array(4).fill(['Failed to Add Torrent', 'The click choices of this site changed. Click the link again.']));
+  });
+
+  test('a target that is gone adds nothing, and the notice names it', async () => {
+    const { choose, done, notices } = clicks([add('movies', true)]);
+
+    expect(await choose(add('movies'))).toMatchObject({ success: false });
+    expect(done).toEqual([]);
+    expect(notices).toEqual([['Failed to Add Torrent', 'seedbox / movies no longer exists. Pick a new target in options.']]);
+  });
+
+  test('a link that is not a magnet or a web link, or no tab, runs nothing', async () => {
+    const { choose, done } = clicks([add('movies'), crossSeed, otherPath]);
+
+    for (const choice of [add('movies'), crossSeed, otherPath]) {
+      expect(await choose(choice, 'javascript:alert(1)')).toMatchObject({ success: false });
+      expect(await choose(choice, 'data:application/x-bittorrent;base64,AA')).toMatchObject({ success: false });
+      expect(await choose(choice, link.linkUrl, { ...page, tabId: undefined })).toMatchObject({ success: false });
+    }
+    expect(done).toEqual([]);
+  });
+
+  test('a badge opens the cross-seed picker only for a web link of its tab', async () => {
+    const { handlers, done } = clicks([]);
+    const open = (linkUrl: string, sender: RequestSender = page) =>
+      handleRequest(handlers, { type: 'open-cross-seed-from-page', linkUrl, instanceId: '1' }, sender);
+
+    expect(await open(link.linkUrl)).toEqual({ success: true, data: undefined });
+    expect(await open('data:application/x-bittorrent;base64,AA')).toMatchObject({ success: false });
+    expect(await open(link.linkUrl, { ...page, tabId: undefined })).toMatchObject({ success: false });
+    expect(done).toEqual([['cross-seed', link, '1']]);
   });
 });
 
@@ -680,6 +817,22 @@ describe('remembered answers', () => {
     expect(calls).toEqual([`release ${name}`, `release ${name}`, `release ${name}`, `release ${name}`]);
   });
 
+  test('a name check of a torrent still downloading is not remembered', async () => {
+    const { calls, fake } = counting({
+      checkRelease: async ({ name: asked }) => {
+        calls.push(`release ${asked}`);
+        return { status: 200, body: { ...found, matches: [{ ...found.matches[0]!, progress: 0.5 }] } };
+      },
+    });
+    const { handlers } = setup({ qui: fake });
+
+    const first = await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+    await handleRequest(handlers, { type: 'check-release', name, size: { bytes: 5, margin: 0 } });
+
+    expect(first).toMatchObject({ data: { badge: { kind: 'has-release', ready: false } } });
+    expect(calls).toEqual([`release ${name}`, `release ${name}`]);
+  });
+
   test('a refused name check is not kept', async () => {
     const calls: string[] = [];
     const { handlers } = setup({
@@ -704,7 +857,7 @@ describe('remembered answers', () => {
     });
     const start = () => handleRequest(handlers, { type: 'start-page-check' }, { tabId: 1, url: 'https://list.test/torrents?page=2' });
 
-    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed' } });
+    expect(await start()).toEqual({ success: true, data: { nameSelector: 'td.name a', nameChecks: 'allowed', clickChoices: [] } });
     await handleRequest(handlers, { type: 'check-release', name });
     expect(await start()).toMatchObject({ data: { nameChecks: 'refused' } });
     instances = [];
@@ -813,7 +966,57 @@ describe('remembered answers', () => {
     expect(releases).toEqual(['asked', 'asked', 'asked', 'asked']);
   });
 
-  test('a source check asks each instance once per site, and names the torrent whose comment names the source', async () => {
+  test('a check with no instance to ask keeps no answer', async () => {
+    let instances: { id: string; name: string }[] = [];
+    const { calls, fake } = counting();
+    const { handlers } = setup({ qui: fake, pages: pages({ instances: async () => instances }) });
+
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:12'] });
+    instances = [{ id: '1', name: 'seedbox' }];
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:12'] });
+
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a check that runs while a new connection is being saved keeps no answer, with or without instances to ask', async () => {
+    let instances: { id: string; name: string }[] = [];
+    let saved = () => {};
+    const asked: string[] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId) => {
+          asked.push(instanceId);
+          return instanceId === 'new' ? [{ hash: 'AA', name, matched_hashes: ['AA'] }] : [];
+        },
+      }),
+      pages: pages({ instances: async () => instances }),
+      saveConnection: () => new Promise((resolve) => { saved = () => resolve({ ok: true } as never); }),
+    });
+    const check = () => handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    const connection = { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' } as const;
+
+    let saving = handleRequest(handlers, connection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await check()).toEqual({ success: true, data: {} });
+    instances = [{ id: 'new', name: 'seedbox' }];
+    saved();
+    await saving;
+    expect(await check()).toMatchObject({ data: { aa: { kind: 'have-torrent', instanceId: 'new' } } });
+
+    instances = [{ id: 'old', name: 'seedbox' }];
+    saving = handleRequest(handlers, connection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await check()).toEqual({ success: true, data: {} });
+    instances = [{ id: 'new', name: 'seedbox' }];
+    saved();
+    await saving;
+    expect(await check()).toMatchObject({ data: { aa: { kind: 'have-torrent', instanceId: 'new' } } });
+    expect(asked).toEqual(['new', 'old', 'new']);
+  });
+
+  test('a source check asks each instance once per site, names the torrent whose comment names the source, and asks again only for a torrent still downloading', async () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake });
     const sources = ['album.test:6397286', 'album.test:6397287', 'movies.test:12'];
@@ -831,12 +1034,12 @@ describe('remembered answers', () => {
     });
     expect(second).toEqual(first);
     expect(calls.sort()).toEqual([
-      'sources 1 album.test 6397286,6397287', 'sources 1 movies.test 12',
-      'sources 3 album.test 6397286,6397287', 'sources 3 movies.test 12',
+      'sources 1 album.test 6397286', 'sources 1 album.test 6397286,6397287', 'sources 1 movies.test 12',
+      'sources 3 album.test 6397286', 'sources 3 album.test 6397286,6397287', 'sources 3 movies.test 12',
     ]);
   });
 
-  test('a source check asks only for the sources that it has no answer for', async () => {
+  test('a source check asks only for the sources that it has no answer for, and a recheck gets qui\'s current list', async () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake, pages: pages({ instances: async () => [{ id: '3', name: 'nas' }] }) });
 
@@ -844,8 +1047,6 @@ describe('remembered answers', () => {
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1', 'album.test:2'] });
     await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], fresh: true });
 
-    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:1'], refresh: true });
-
-    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1', 'sources 3 album.test 1 refresh']);
+    expect(calls).toEqual(['sources 3 album.test 1', 'sources 3 album.test 2', 'sources 3 album.test 1 refresh']);
   });
 });

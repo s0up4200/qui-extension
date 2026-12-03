@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, Card, Flex, Heading, Text, TextField } from '@radix-ui/themes';
+import { Badge, Button, Flex, Switch, Text, TextField } from '@radix-ui/themes';
 import { sendToBackground } from '@/lib/messaging';
-import { pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
+import { allSiteSettings, pageChecks, pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
+import { ClickTargetPicker } from '@/components/ClickTargetPicker';
+import { Panel, PanelText } from '@/components/settings-kit';
 import { errorMessage } from '@/lib/requests';
 
 function isValidSelector(selector: string): boolean {
@@ -37,9 +39,9 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
   }
 
   return (
-    <Flex direction="column" gap="2" style={{ paddingTop: 8, borderTop: '1px solid var(--color-border)' }}>
+    <Flex direction="column" gap="2" style={{ paddingTop: 12, borderTop: '1px solid var(--gray-a5)' }}>
       <Flex align="center" justify="between" gap="2">
-        <Text size="2" truncate>{site}</Text>
+        <Text size="2" weight="medium" truncate>{site}</Text>
         <Flex align="center" gap="2">
           {settings.automatic && <Badge size="1" color="green">Automatic</Badge>}
           <Button size="1" variant="ghost" color="red" onClick={() => run(() => sendToBackground({ type: 'remove-site', site }))}>Remove</Button>
@@ -74,33 +76,74 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
           </Button>
         </Flex>
       </Flex>
+      <div style={{ margin: '0 -8px' }}>
+        <ClickTargetPicker site={site} targets={settings.clickTargets} />
+      </div>
+      {!settings.automatic && settings.clickTargets.length > 0 && (
+        <Text size="1" color="gray">Clicks go to qui only while this site is checked automatically.</Text>
+      )}
       {error && <Text size="1" color="red">{error}</Text>}
     </Flex>
   );
 }
 
-export function PageChecks() {
+export function usePageChecksOn(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    pageChecks.getValue().then(setOn);
+    return pageChecks.watch(setOn);
+  }, []);
+  return on;
+}
+
+export function PageChecksPanel() {
+  const on = usePageChecksOn();
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle(next: boolean) {
+    setError(null);
+    try {
+      await sendToBackground({ type: 'set-page-checks', on: next });
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <Panel title="Page checks" action={<Switch checked={on} onCheckedChange={toggle} />}>
+      <PanelText>
+        Mark the torrents that qui already has on tracker pages, and add one with a click. While this is off, no page is checked.
+      </PanelText>
+      <PanelText>
+        A check reads the torrent links of the page and asks your qui about them. Page checks never download a .torrent file, so browsing never shows up in a tracker's download log.
+      </PanelText>
+      {error && <Text size="1" color="red">{error}</Text>}
+    </Panel>
+  );
+}
+
+export function PageCheckSitesPanel() {
+  const on = usePageChecksOn();
   const [sites, setSites] = useState<Record<string, SiteSettings>>({});
 
   useEffect(() => {
-    pageCheckSites.getValue().then(setSites);
-    return pageCheckSites.watch((value) => setSites(value ?? {}));
+    allSiteSettings().then(setSites);
+    return pageCheckSites.watch(() => {
+      allSiteSettings().then(setSites);
+    });
   }, []);
 
   const entries = Object.entries(sites).sort(([a], [b]) => a.localeCompare(b));
 
   return (
-    <Card>
-      <Flex direction="column" gap="3">
-        <Heading size="3">Page checks</Heading>
-        {entries.length === 0 ? (
-          <Text size="2" color="gray">
-            No sites yet. On a tracker page, open the popup to check that site automatically or to pick where its release names are.
-          </Text>
-        ) : (
-          entries.map(([site, settings]) => <SiteRow key={site} site={site} settings={settings} />)
-        )}
-      </Flex>
-    </Card>
+    <Panel title="Sites">
+      {!on ? (
+        <PanelText>Turn on page checks to check sites.</PanelText>
+      ) : entries.length === 0 ? (
+        <PanelText>No sites yet. On a tracker page, open the popup and turn on “Check this site automatically”.</PanelText>
+      ) : (
+        entries.map(([site, settings]) => <SiteRow key={site} site={site} settings={settings} />)
+      )}
+    </Panel>
   );
 }

@@ -13,6 +13,7 @@
     "zip:firefox": "wxt zip --browser firefox --mv3",
     "submit": "rm -f .output/*.zip && bun run zip && bun run zip:firefox && bun scripts/release-notes.ts && wxt submit --chrome-zip .output/*-chrome.zip --firefox-zip .output/*-firefox.zip --firefox-sources-zip .output/*-sources.zip --firefox-amo-metadata-file .output/amo-metadata.json",
     "typecheck": "wxt prepare && tsc --noEmit",
+    "field-test": "bun run build && bun run build:firefox && bun rig/field-test.ts",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "@types/react-dom": "^19.3.0",
     "@wxt-dev/module-react": "^1.2.2",
     "happy-dom": "^21.0.4",
+    "puppeteer-core": "26.0.0",
     "typescript": "^7.0.2",
     "wxt": "^0.21.5"
   }

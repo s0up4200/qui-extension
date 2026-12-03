@@ -1,4 +1,5 @@
 import { storage } from 'wxt/utils/storage';
+import type { ClickTarget } from './click-targets';
 import type { PickResult } from './page-check';
 
 export const PAGE_CHECK_SCRIPT_FILE = '/content-scripts/page-check.js';
@@ -6,11 +7,14 @@ export const PAGE_CHECK_SCRIPT_FILE = '/content-scripts/page-check.js';
 export interface SiteSettings {
   automatic: boolean;
   nameSelector: string;
+  clickTargets: ClickTarget[];
 }
 
-const NO_SETTINGS: SiteSettings = { automatic: false, nameSelector: '' };
+const NO_SETTINGS: SiteSettings = { automatic: false, nameSelector: '', clickTargets: [] };
 
 export type PickOutcome = { site: string } & PickResult;
+
+export const pageChecks = storage.defineItem<boolean>('local:pageChecks', { fallback: false });
 
 export const pageCheckSites = storage.defineItem<Record<string, SiteSettings>>('local:pageCheckSites', {
   fallback: {},
@@ -35,14 +39,19 @@ export function sitePattern(site: string): string {
 }
 
 export async function siteSettings(site: string): Promise<SiteSettings> {
-  return (await pageCheckSites.getValue())[site] ?? NO_SETTINGS;
+  return { ...NO_SETTINGS, ...(await pageCheckSites.getValue())[site] };
+}
+
+export async function allSiteSettings(): Promise<Record<string, SiteSettings>> {
+  const sites = await pageCheckSites.getValue();
+  return Object.fromEntries(Object.entries(sites).map(([site, settings]) => [site, { ...NO_SETTINGS, ...settings }]));
 }
 
 export async function updateSites(change: (sites: Record<string, SiteSettings>) => void): Promise<void> {
   const sites = { ...(await pageCheckSites.getValue()) };
   change(sites);
   for (const [site, settings] of Object.entries(sites)) {
-    if (!settings.automatic && !settings.nameSelector) delete sites[site];
+    if (!settings.automatic && !settings.nameSelector && !settings.clickTargets?.length) delete sites[site];
   }
   await pageCheckSites.setValue(sites);
 }

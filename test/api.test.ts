@@ -31,6 +31,20 @@ afterAll(() => {
   Object.assign(globalThis, { browser: originalBrowser });
 });
 
+test('an added link reaches qui as one link, so a comma or a line break cannot hide a second add', async () => {
+  const sent: string[] = [];
+  stubFetch(async (request) => {
+    sent.push(String((await request.formData()).get('urls')));
+    return Response.json({});
+  });
+
+  await addTorrent('1', 'magnet:?xt=urn:btih:aa&dn=A,B&tr=http://t.test/a,b', '');
+  await expect(addTorrent('1', 'magnet:?xt=urn:btih:aa\nmagnet:?xt=urn:btih:bb', '')).rejects.toThrow('line break');
+  await expect(addTorrent('1', 'magnet:?xt=urn:btih:aa\rhttp://192.168.1.1/', '')).rejects.toThrow('line break');
+
+  expect(sent).toEqual(['magnet:?xt=urn:btih:aa&dn=A%2CB&tr=http://t.test/a%2Cb']);
+});
+
 describe('qui errors', () => {
   test('a 401 asks to check the API key', async () => {
     stubFetch(reply(401, { error: 'unauthorized' }));

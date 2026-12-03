@@ -4,8 +4,9 @@ import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
 import type { AnswerCache } from './answer-cache';
+import { sameChoice, type ClickChoice, type ClickTarget } from './click-targets';
 import type { PickResult } from './page-check';
-import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, type PageBadge } from './page-badge';
+import { badgeFromReleaseCheck, badgesFromDuplicates, isRefusal, NONE, stillDownloading, type PageBadge } from './page-badge';
 import { commentSources } from './page-layouts';
 import { splitSource, type PageSize } from './torrent-links';
 
@@ -24,6 +25,7 @@ export const CONTENT_SCRIPT_REQUESTS = [
   'open-torrent-in-qui',
   'open-cross-seed-from-page',
   'save-pick',
+  'click-choice',
 ] as const satisfies readonly RequestName[];
 
 export type ContentScriptRequest = (typeof CONTENT_SCRIPT_REQUESTS)[number];
@@ -44,6 +46,7 @@ export interface PageLink {
   tabId: number;
   frameId: number;
   linkUrl: string;
+  pageUrl?: string;
 }
 
 export interface PageDeps {
@@ -51,12 +54,18 @@ export interface PageDeps {
   serverUrl(): Promise<string>;
   openTab(url: string): Promise<void>;
   openCrossSeed(link: PageLink, instanceId: string): Promise<void>;
+  pageChecksOn(): Promise<boolean>;
+  setPageChecks(on: boolean): Promise<void>;
   wantAutomaticSite(site: string): Promise<void>;
   setAutomaticSite(site: string, on: boolean): Promise<void>;
   setNameSelector(site: string, nameSelector: string): Promise<void>;
   removeSite(site: string): Promise<void>;
   pageAdded(link: PageLink): Promise<void>;
   nameSelector(pageUrl: string | undefined): Promise<string>;
+  clickChoices(pageUrl: string | undefined): Promise<ClickChoice[]>;
+  openOtherPath(link: PageLink, instanceId: string): Promise<void>;
+  setClickTargets(site: string, targets: ClickTarget[]): Promise<void>;
+  addFromPage(link: PageLink, target: ClickTarget): Promise<void>;
   savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
 }
 
@@ -67,6 +76,7 @@ export interface ReleaseCheck {
 
 export type NameChecks = 'allowed' | 'refused' | 'no-instances';
 
+export const PAGE_CHECKS_OFF = 'Page checks are off. Turn them on in the extension options.';
 const NAME_CHECKS_REFUSED = 'name-checks-refused';
 const RELEASE_NAME_MAX = 300;
 
@@ -103,6 +113,12 @@ export function errorMessage(err: unknown): string {
  * Every background request: a message from a page that asks the background to do one job.
  * The handler of a request is the only source of its parameters and its result type.
  */
+function pageLink(linkUrl: string, sender: RequestSender): PageLink {
+  if (sender.tabId === undefined) throw new Error('A click must come from a tab');
+  if (!/^(magnet:|https?:)/i.test(linkUrl)) throw new Error('Only a magnet or a web link can be added');
+  return { tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl, pageUrl: sender.url };
+}
+
 export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {
   async function exactBadges(
     kind: 'hash' | 'source',
@@ -120,7 +136,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     }
     const missing = keys.filter((key) => !known.has(keyOf(key)));
     if (missing.length === 0) return found;
-    const replies = await Promise.allSettled((await pages.instances()).map((instance) => ask(instance, missing)));
+    const instances = await pages.instances();
+    if (instances.length === 0) return found;
+    const replies = await Promise.allSettled(instances.map((instance) => ask(instance, missing)));
     const failed = replies.find((a) => a.status === 'rejected');
     if (failed && replies.every((a) => a.status === 'rejected')) throw failed.reason;
     for (const reply of replies) {
@@ -128,7 +146,11 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       for (const [key, badge] of reply.value) found[key] ??= badge;
     }
     if (lookup.cleared()) return {};
-    if (!failed) await lookup.write(missing.map((key) => [keyOf(key), found[key] ?? NONE]));
+    if (!failed) {
+      await lookup.write(missing
+        .map((key): [string, PageBadge] => [keyOf(key), found[key] ?? NONE])
+        .filter(([, badge]) => !stillDownloading(badge)));
+    }
     return found;
   }
 
@@ -158,10 +180,21 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     return badges;
   }
 
-  return {
+  function whilePageChecksOn(handler: (...args: never[]) => Promise<unknown>) {
+    return async (...args: never[]) => {
+      if (!(await pages.pageChecksOn())) throw new Error(PAGE_CHECKS_OFF);
+      return handler(...args);
+    };
+  }
+
+  const handlers = {
     'save-connection': async (connection: Connection) => {
       await answers.clear();
-      return saveConnection(connection, refresh);
+      try {
+        return await saveConnection(connection, refresh);
+      } finally {
+        await answers.clear();
+      }
     },
     'test-connection': () => qui.getInstances(),
     'refresh-cache': () => refresh(),
@@ -195,12 +228,12 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     'supports-path-autocomplete': ({ instanceId }: { instanceId: string }) => qui.supportsPathAutocomplete(instanceId),
     'list-directories': ({ instanceId, dirPath }: { instanceId: string; dirPath: string }) =>
       qui.listDirectories(instanceId, dirPath),
-    /** `fresh` skips the remembered answers: a recheck must reach qui. */
+    /** `fresh` skips the remembered answers: a recheck must reach qui, and get its current list. */
     'check-hashes': ({ hashes, fresh = false }: { hashes: string[]; fresh?: boolean }) =>
       exactBadges('hash', hashes, fresh, async (instance, missing) =>
         badgesFromDuplicates(instance, await qui.checkDuplicates(instance.id, missing))),
-    'check-sources': ({ sources, fresh = false, refresh = false }: { sources: string[]; fresh?: boolean; refresh?: boolean }) =>
-      exactBadges('source', sources, fresh || refresh, (instance, missing) => sourcesIn(instance, missing, refresh)),
+    'check-sources': ({ sources, fresh = false }: { sources: string[]; fresh?: boolean }) =>
+      exactBadges('source', sources, fresh, (instance, missing) => sourcesIn(instance, missing, fresh)),
     'check-release': async ({ name, size, fresh = false }: { name: string; size?: PageSize; fresh?: boolean }): Promise<ReleaseCheck> => {
       const lookup = answers.lookup();
       const key = `name:${size?.bytes ?? ''}:${size?.margin ?? ''}:${name}`;
@@ -211,18 +244,50 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       const answer = await qui.checkRelease({ name, size: size?.bytes, instanceIds: instances.map((i) => i.id) });
       if (lookup.cleared()) return { badge: NONE, refused: false };
       const check = { badge: badgeFromReleaseCheck(answer, instances, size), refused: isRefusal(answer) };
-      await lookup.write([check.refused ? [NAME_CHECKS_REFUSED, true] : [key, check.badge]]);
+      if (check.refused) await lookup.write([[NAME_CHECKS_REFUSED, true]]);
+      else if (!stillDownloading(check.badge)) await lookup.write([[key, check.badge]]);
       return check;
     },
-    'start-page-check': async (_params: object, sender: RequestSender = {}): Promise<{ nameSelector: string; nameChecks: NameChecks }> => {
-      const [nameSelector, instances, known] = await Promise.all([
+    'start-page-check': async (
+      _params: object,
+      sender: RequestSender = {},
+    ): Promise<{ nameSelector: string; nameChecks: NameChecks; clickChoices: ClickChoice[] }> => {
+      const [nameSelector, instances, known, clickChoices] = await Promise.all([
         pages.nameSelector(sender.url),
         pages.instances(),
         answers.lookup().read([NAME_CHECKS_REFUSED]),
+        pages.clickChoices(sender.url),
       ]);
       const nameChecks = instances.length === 0 ? 'no-instances' : known.has(NAME_CHECKS_REFUSED) ? 'refused' : 'allowed';
-      return { nameSelector, nameChecks };
+      return { nameSelector, nameChecks, clickChoices };
     },
+    'click-choice': async ({ linkUrl, choice }: { linkUrl: string; choice: ClickChoice }, sender: RequestSender = {}) => {
+      const link = pageLink(linkUrl, sender);
+      const current = (await pages.clickChoices(sender.url)).find((known) => sameChoice(known, choice));
+      if (!current) {
+        const message = 'The click choices of this site changed. Click the link again.';
+        notify('Failed to Add Torrent', message);
+        throw new Error(message);
+      }
+      switch (current.kind) {
+        case 'add':
+          if (current.gone) {
+            const message = `${current.instance} / ${current.label} no longer exists. Pick a new target in options.`;
+            notify('Failed to Add Torrent', message);
+            throw new Error(message);
+          }
+          return pages.addFromPage(link, current.target);
+        case 'cross-seed':
+          return pages.openCrossSeed(link, current.instanceId);
+        case 'other-path':
+          return pages.openOtherPath(link, current.instanceId);
+        default: {
+          const unhandled: never = current;
+          return unhandled;
+        }
+      }
+    },
+    'set-click-targets': ({ site, targets }: { site: string; targets: ClickTarget[] }) => pages.setClickTargets(site, targets),
     'save-pick': ({ result }: { result: PickResult }, sender: RequestSender = {}) => pages.savePick(sender.url, result),
     'open-torrent-in-qui': async ({ instanceId, hash, name }: { instanceId: string; hash: string; name: string }) => {
       const url = new URL(`${await pages.serverUrl()}/instances/${encodeURIComponent(instanceId)}`);
@@ -239,8 +304,11 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       { linkUrl, instanceId }: { linkUrl: string; instanceId: string },
       sender: RequestSender = {},
     ) => {
-      if (sender.tabId === undefined) throw new Error('A badge click must come from a tab');
-      return pages.openCrossSeed({ tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl }, instanceId);
+      return pages.openCrossSeed(pageLink(linkUrl, sender), instanceId);
+    },
+    'set-page-checks': async ({ on }: { on: boolean }) => {
+      await pages.setPageChecks(on);
+      if (!on) await answers.clear();
     },
     'want-automatic-site': ({ site }: { site: string }) => pages.wantAutomaticSite(site),
     'set-automatic-site': ({ site, on }: { site: string; on: boolean }) => pages.setAutomaticSite(site, on),
@@ -248,6 +316,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       pages.setNameSelector(site, nameSelector),
     'remove-site': ({ site }: { site: string }) => pages.removeSite(site),
   };
+  const pageCheckRequests: ReadonlySet<string> = new Set(CONTENT_SCRIPT_REQUESTS);
+  return Object.fromEntries(Object.entries(handlers).map(([name, handler]): [string, unknown] =>
+    [name, pageCheckRequests.has(name) ? whilePageChecksOn(handler) : handler])) as typeof handlers;
 }
 
 export type RequestHandlers = ReturnType<typeof createRequestHandlers>;

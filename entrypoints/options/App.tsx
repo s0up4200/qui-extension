@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Card, Heading, Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, Grid, ScrollArea, Badge } from '@radix-ui/themes';
-import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons';
+import { Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, ScrollArea, Badge } from '@radix-ui/themes';
+import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon, GlobeIcon, HeartIcon } from '@radix-ui/react-icons';
 import {
   favorites,
   addPaused,
@@ -14,15 +14,17 @@ import {
   enabledInstanceList,
   isFavorite,
   toggleFavorite,
+  wantedOptionsTab,
 } from '@/lib/storage';
-import type { Favorite, CacheData, MenuPosition } from '@/lib/storage';
+import type { Favorite, CacheData, MenuPosition, OptionsTab } from '@/lib/storage';
 import { getRefreshResult, getSaveConnectionResult } from '@/lib/connection-errors';
 import type { RefreshResult } from '@/lib/cache';
 import { urlToOrigin, requestHostPermission } from '@/lib/permissions';
 import { connectionState, loadConnection, normalizeUrl, type Connection } from '@/lib/connection';
 import { sendToBackground } from '@/lib/messaging';
 import { errorMessage } from '@/lib/requests';
-import { PageChecks } from './PageChecks';
+import { Panel, PanelText, SettingRow, SettingsTabs } from '@/components/settings-kit';
+import { PageCheckSitesPanel, PageChecksPanel, usePageChecksOn } from './PageChecks';
 
 
 function BtcIcon() {
@@ -83,6 +85,47 @@ const CRYPTO_ADDRESSES = [
   { label: 'XMR', address: '8AMPTPgjmLG9armLBvRA8NMZqPWuNT4US3kQoZrxDDVSU21kpYpFr1UCWmmtcBKGsvDCFA3KTphGXExWb3aHEu67JkcjAvC', Icon: XmrIcon },
 ];
 
+const ABOUT_LINKS = [
+  { label: 'GitHub', href: 'https://github.com/s0up4200', Icon: GitHubLogoIcon },
+  { label: 'bowlofsoup.dev', href: 'https://www.bowlofsoup.dev/', Icon: GlobeIcon },
+  { label: 'Discord', href: 'https://discord.autobrr.com/qui', Icon: DiscordIcon },
+];
+
+const SUPPORT_LINKS = [
+  { label: 'GitHub Sponsors', note: 'Monthly or one-time sponsorship via GitHub.', href: 'https://github.com/sponsors/s0up4200', Icon: GitHubLogoIcon },
+  { label: 'Ko-fi', note: 'One-time or monthly support.', href: 'https://ko-fi.com/s0up4200', Icon: HeartIcon },
+  { label: 'Buy Me a Coffee', note: 'Quick one-time support.', href: 'https://buymeacoffee.com/s0up4200', Icon: CoffeeIcon },
+];
+
+function ApiKeyPanel() {
+  const pageChecksOn = usePageChecksOn();
+  const templates = [
+    {
+      name: 'qui-extension',
+      covers: pageChecksOn
+        ? 'Adds torrents from the right-click menu, “Other path…”, and clicks. Page badges for magnets, and for torrents whose comment links to the site.'
+        : 'Adds torrents from the right-click menu and “Other path…”.',
+    },
+    {
+      name: 'qui-extension (cross-seed)',
+      covers: pageChecksOn
+        ? 'All of that, plus “Cross-seed in qui” and page badges that match .torrent links by release name.'
+        : 'All of that, plus “Cross-seed in qui”.',
+    },
+  ];
+  return (
+    <Panel title="API key">
+      <PanelText>Create the key in qui, under Settings, API keys, from one of these templates.</PanelText>
+      {templates.map(({ name, covers }) => (
+        <Flex key={name} direction="column" gap="1">
+          <Text size="2" weight="medium">{name}</Text>
+          <Text size="2" color="gray" style={{ lineHeight: 1.5 }}>{covers}</Text>
+        </Flex>
+      ))}
+    </Panel>
+  );
+}
+
 type Status = 'idle' | 'saving' | 'testing' | 'refreshing' | 'success' | 'error';
 
 function PositionSelect({ label, offLabel, value, onChange }: {
@@ -122,6 +165,7 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [needsPermission, setNeedsPermission] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<OptionsTab>('server');
   const [cachedData, setCachedData] = useState<CacheData | null>(null);
   const [favs, setFavs] = useState<Favorite[]>([]);
   const [paused, setPaused] = useState(false);
@@ -191,10 +235,25 @@ export default function App() {
       setCachedData(data);
       // Expand all instances by default
       setExpandedInstances(new Set(data.instances.map((i) => i.id)));
+      setTab((await wantedOptionsTab.getValue()) ?? (state === 'ready' ? 'menu' : 'server'));
+      await wantedOptionsTab.removeValue();
       setLoading(false);
     }
     load();
+    return wantedOptionsTab.watch((wanted) => {
+      if (!wanted) return;
+      setTab(wanted);
+      wantedOptionsTab.removeValue();
+    });
   }, []);
+
+  function showTab(next: OptionsTab) {
+    setTab(next);
+    if (status === 'success' || status === 'error') {
+      setStatus('idle');
+      setMessage('');
+    }
+  }
 
   const allInstanceIds = cachedData?.instances.map((instance) => instance.id) ?? [];
   const enabledInstances = enabledInstanceList(cachedData?.instances ?? [], enabledInstanceIds);
@@ -405,16 +464,23 @@ export default function App() {
     );
   }
 
-  return (
-    <Box p="6" style={{ maxWidth: 900, margin: '0 auto' }}>
-      <Grid columns={{ initial: '1', md: '320px 1fr' }} gap="5">
-        {/* Left Column - sticky config */}
-        <Flex direction="column" gap="4" className="options-left-column">
-          {/* Server */}
-          <Card>
-            <Flex direction="column" gap="4">
-              <Heading size="3">Server</Heading>
+  const refreshButton = (
+    <Button variant="soft" size="1" onClick={handleRefresh} disabled={status === 'saving' || status === 'refreshing'}>
+      <ReloadIcon />
+      Refresh
+    </Button>
+  );
 
+  return (
+    <SettingsTabs
+      value={tab}
+      onChange={showTab}
+      tabs={[
+        {
+          id: 'server',
+          label: 'Server',
+          aside: (
+            <Panel title="Server">
               <Flex direction="column" gap="1">
                 <Text size="2" color="gray">Server URL</Text>
                 <TextField.Root
@@ -509,158 +575,112 @@ export default function App() {
               <Text size="1" color="gray">
                 Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
               </Text>
-            </Flex>
-          </Card>
-
-          {/* Torrent Settings */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Torrent Settings</Heading>
-
-              <Flex justify="between" align="center">
-                <Text size="2">Add as paused</Text>
-                <Switch checked={paused} onCheckedChange={handlePausedChange} />
-              </Flex>
-
-              <Flex justify="between" align="center">
-                <Text size="2">Skip recheck</Text>
-                <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
-              </Flex>
-
-            </Flex>
-          </Card>
-
-          {/* Save paths */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Save paths</Heading>
-              <Text size="2" color="gray">
-                One absolute path per line. Each path is added to every instance in the context menu.
-              </Text>
-              <TextArea
-                size="2"
-                rows={4}
-                value={savePathsText}
-                onChange={(e) => handleSavePathsChange(e.target.value)}
-                onBlur={handleSavePathsBlur}
-                placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
-                spellCheck={false}
-              />
-            </Flex>
-          </Card>
-
-          {/* Menu Settings */}
-          <Card>
-            <Flex direction="column" gap="3">
-              <Heading size="3">Menu</Heading>
-
-              <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
-              <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
-
-              <Flex justify="between" align="center">
-                <Text size="2">Instances in context menu</Text>
-                <Flex align="center" gap="2">
-                  <Button
-                    size="1"
-                    variant="ghost"
-                    onClick={handleSelectAllInstances}
-                    disabled={!cachedData || cachedData.instances.length === 0}
-                  >
-                    All
-                  </Button>
-                  <Button
-                    size="1"
-                    variant="ghost"
-                    onClick={handleClearAllInstances}
-                    disabled={!cachedData || cachedData.instances.length === 0}
-                  >
-                    None
-                  </Button>
-                </Flex>
-              </Flex>
-
-              {!cachedData || cachedData.instances.length === 0 ? (
-                <Text size="2" color="gray">
-                  No instances found. Configure server and click Refresh.
-                </Text>
-              ) : (
-                <Flex direction="column" gap="2">
-                  {cachedData.instances.map((instance) => (
-                    <Flex key={instance.id} align="center" justify="between">
-                      <Text size="2">{instance.name}</Text>
-                      <Switch
-                        size="1"
-                        checked={enabledInstanceSet.has(instance.id)}
-                        onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
-                      />
-                    </Flex>
-                  ))}
-                </Flex>
-              )}
-
-            </Flex>
-          </Card>
-
-          <PageChecks />
-
-          {/* Support - demoted, no Card wrapper */}
-          <Flex direction="column" gap="3" pt="2">
-            <Heading size="2" color="gray">Support</Heading>
-
-            <Flex direction="column" gap="2">
-              <Flex asChild align="center" gap="2">
-                <a href="https://github.com/sponsors/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <GitHubLogoIcon />
-                  <Text size="2">GitHub Sponsors</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
-              </Flex>
-              <Flex asChild align="center" gap="2">
-                <a href="https://buymeacoffee.com/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <CoffeeIcon />
-                  <Text size="2">Buy Me a Coffee</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
-              </Flex>
-            </Flex>
-
-            <Flex direction="column" gap="2">
-              {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
-                <Flex key={label} align="center" gap="2">
-                  <Icon />
-                  <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
-                  <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                    {address}
+            </Panel>
+          ),
+          main: (
+            <>
+              <Panel title="Instances" action={refreshButton}>
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
                   </Text>
-                  <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
-                    {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
-                  </IconButton>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {cachedData.instances.map((instance) => {
+                      const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
+                      return (
+                        <Flex key={instance.id} align="center" justify="between" gap="3">
+                          <Text size="2" truncate>{instance.name}</Text>
+                          <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
+                        </Flex>
+                      );
+                    })}
+                  </Flex>
+                )}
+                <Text size="1" color="gray">
+                  The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
+                </Text>
+              </Panel>
+              <ApiKeyPanel />
+            </>
+          ),
+        },
+        {
+          id: 'menu',
+          label: 'Menu',
+          aside: (
+            <>
+              <Panel title="Menu">
+                <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
+                <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
+
+                <Flex justify="between" align="center">
+                  <Text size="2">Instances in context menu</Text>
+                  <Flex align="center" gap="2">
+                    <Button
+                      size="1"
+                      variant="ghost"
+                      onClick={handleSelectAllInstances}
+                      disabled={!cachedData || cachedData.instances.length === 0}
+                    >
+                      All
+                    </Button>
+                    <Button
+                      size="1"
+                      variant="ghost"
+                      onClick={handleClearAllInstances}
+                      disabled={!cachedData || cachedData.instances.length === 0}
+                    >
+                      None
+                    </Button>
+                  </Flex>
                 </Flex>
-              ))}
-            </Flex>
-          </Flex>
 
-          {/* Community - demoted, no Card wrapper */}
-          <Flex direction="column" gap="3" pt="2">
-            <Heading size="2" color="gray">Community</Heading>
-
-            <Flex direction="column" gap="2">
-              <Flex asChild align="center" gap="2">
-                <a href="https://discord.autobrr.com/qui" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  <DiscordIcon />
-                  <Text size="2">Discord</Text>
-                  <ExternalLinkIcon color="var(--gray-9)" />
-                </a>
-              </Flex>
-            </Flex>
-          </Flex>
-        </Flex>
-
-        {/* Right Column - Favorites */}
-        <Flex direction="column" gap="3">
-          <Flex justify="between" align="center" gap="3">
-            <Heading size="3">Favorites</Heading>
-            <Flex align="center" gap="2" style={{ flex: 1 }}>
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
+                  </Text>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {cachedData.instances.map((instance) => (
+                      <Flex key={instance.id} align="center" justify="between">
+                        <Text size="2">{instance.name}</Text>
+                        <Switch
+                          size="1"
+                          checked={enabledInstanceSet.has(instance.id)}
+                          onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
+                        />
+                      </Flex>
+                    ))}
+                  </Flex>
+                )}
+              </Panel>
+              <Panel title="Save paths">
+                <Text size="2" color="gray">
+                  One absolute path per line. Each path is added to every instance in the context menu.
+                </Text>
+                <TextArea
+                  size="2"
+                  rows={4}
+                  value={savePathsText}
+                  onChange={(e) => handleSavePathsChange(e.target.value)}
+                  onBlur={handleSavePathsBlur}
+                  placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
+                  spellCheck={false}
+                />
+              </Panel>
+              <Panel title="Torrent settings">
+                <SettingRow label="Add as paused">
+                  <Switch checked={paused} onCheckedChange={handlePausedChange} />
+                </SettingRow>
+                <SettingRow label="Skip recheck">
+                  <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
+                </SettingRow>
+              </Panel>
+            </>
+          ),
+          main: (
+            <Panel title="Favorites" action={refreshButton}>
               <TextField.Root
                 size="2"
                 value={filter}
@@ -672,101 +692,161 @@ export default function App() {
                   <MagnifyingGlassIcon height="14" width="14" />
                 </TextField.Slot>
               </TextField.Root>
-              <Button
-                variant="soft"
-                size="2"
-                onClick={handleRefresh}
-                disabled={status === 'saving' || status === 'refreshing'}
-              >
-                <ReloadIcon />
-                Refresh
-              </Button>
-            </Flex>
-          </Flex>
-
-          <Flex align="center" gap="2" px="2">
-            <Switch size="1" checked={favsOnly} onCheckedChange={handleFavsOnlyChange} />
-            <Text size="1" color="gray">Only show favorites in context menu</Text>
-          </Flex>
-
-          <ScrollArea className="options-favorites-scroll">
-            {!cachedData || cachedData.instances.length === 0 ? (
-              <Text size="2" color="gray">
-                No instances found. Configure server and click Refresh.
-              </Text>
-            ) : enabledInstances.length === 0 ? (
-              <Text size="2" color="gray">
-                No instances selected. Enable at least one instance in Menu.
-              </Text>
-            ) : filteredInstances.length === 0 ? (
-              <Text size="2" color="gray">
-                No matches for "{filter}"
-              </Text>
-            ) : (
-              <Flex direction="column" gap="2">
-                {filteredInstances.map((instance) => {
-                  const categories = filteredCategories(instance.id);
-                  const allCategories = cachedData.categoriesByInstance[instance.id] || [];
-                  const isExpanded = expandedInstances.has(instance.id);
-                  const rows = [{ category: '' }, ...categories.map((cat) => ({ category: cat.name }))];
-
-                  return (
-                    <Flex key={instance.id} direction="column">
-                      {/* Instance header */}
-                      <Flex
-                        align="center"
-                        gap="2"
-                        py="2"
-                        px="2"
-                        onClick={() => toggleExpanded(instance.id)}
-                        className="options-instance-header"
-                      >
-                        {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                        <Text size="2" weight="medium" style={{ flex: 1 }}>
-                          {instance.name}
-                        </Text>
-                        <Badge size="1" variant="soft" color="gray">
-                          {allCategories.length + 1}
-                        </Badge>
-                      </Flex>
-
-                      {/* Category rows */}
-                      {isExpanded && (
-                        <Flex direction="column" pl="6">
-                          {rows.map((row) => (
-                            <Flex
-                              key={`${instance.id}-${row.category}`}
-                              align="center"
-                              justify="between"
-                              py="1"
-                              px="2"
-                              className="options-category-row"
-                            >
-                              <Text size="2" color="gray">
-                                {row.category || '(No category)'}
-                              </Text>
-                              <IconButton
-                                variant="ghost"
-                                size="1"
-                                onClick={() => toggle(instance.id, row.category)}
-                              >
-                                {isFavorite(favs, instance.id, row.category)
-                                  ? <StarFilledIcon color="var(--yellow-9)" />
-                                  : <StarIcon />
-                                }
-                              </IconButton>
-                            </Flex>
-                          ))}
-                        </Flex>
-                      )}
-                    </Flex>
-                  );
-                })}
+              <Flex align="center" gap="2" px="2">
+                <Switch size="1" checked={favsOnly} onCheckedChange={handleFavsOnlyChange} />
+                <Text size="1" color="gray">Only show favorites in context menu</Text>
               </Flex>
-            )}
-          </ScrollArea>
-        </Flex>
-      </Grid>
-    </Box>
+
+              {message && (
+                <Text size="2" color={statusColor()} style={{ padding: '0 8px' }}>
+                  {message}
+                </Text>
+              )}
+
+              <ScrollArea className="options-favorites-scroll">
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
+                  </Text>
+                ) : enabledInstances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances selected. Enable at least one instance in Menu.
+                  </Text>
+                ) : filteredInstances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No matches for "{filter}"
+                  </Text>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {filteredInstances.map((instance) => {
+                      const categories = filteredCategories(instance.id);
+                      const allCategories = cachedData.categoriesByInstance[instance.id] || [];
+                      const isExpanded = expandedInstances.has(instance.id);
+                      const rows = [{ category: '' }, ...categories.map((cat) => ({ category: cat.name }))];
+
+                      return (
+                        <Flex key={instance.id} direction="column">
+                          <Flex
+                            align="center"
+                            gap="2"
+                            py="2"
+                            px="2"
+                            onClick={() => toggleExpanded(instance.id)}
+                            className="options-instance-header"
+                          >
+                            {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                            <Text size="2" weight="medium" style={{ flex: 1 }}>
+                              {instance.name}
+                            </Text>
+                            <Badge size="1" variant="soft" color="gray">
+                              {allCategories.length + 1}
+                            </Badge>
+                          </Flex>
+
+                          {isExpanded && (
+                            <Flex direction="column" pl="6">
+                              {rows.map((row) => (
+                                <Flex
+                                  key={`${instance.id}-${row.category}`}
+                                  align="center"
+                                  justify="between"
+                                  py="1"
+                                  px="2"
+                                  className="options-category-row"
+                                >
+                                  <Text size="2" color="gray">
+                                    {row.category || '(No category)'}
+                                  </Text>
+                                  <IconButton
+                                    variant="ghost"
+                                    size="1"
+                                    onClick={() => toggle(instance.id, row.category)}
+                                  >
+                                    {isFavorite(favs, instance.id, row.category)
+                                      ? <StarFilledIcon color="var(--yellow-9)" />
+                                      : <StarIcon />
+                                    }
+                                  </IconButton>
+                                </Flex>
+                              ))}
+                            </Flex>
+                          )}
+                        </Flex>
+                      );
+                    })}
+                  </Flex>
+                )}
+              </ScrollArea>
+            </Panel>
+          ),
+        },
+        {
+          id: 'page-checks',
+          label: 'Page checks',
+          aside: <PageChecksPanel />,
+          main: <PageCheckSitesPanel />,
+        },
+        {
+          id: 'support',
+          label: 'Support',
+          aside: (
+            <Panel title="soup" action={<Text size="2" color="gray">@s0up4200</Text>}>
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                Software developer from Norway, building open-source tools in the self-hosted space. Creator of qui and maintainer in the autobrr ecosystem.
+              </Text>
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                Dad of two. When I'm not writing code or chasing kids, I'm probably tweaking my home infrastructure or diving into yet another side project.
+              </Text>
+              <Flex direction="column" gap="2" pt="1">
+                {ABOUT_LINKS.map(({ label, href, Icon }) => (
+                  <Flex key={href} asChild align="center" gap="2">
+                    <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <Icon />
+                      <Text size="2">{label}</Text>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
+                  </Flex>
+                ))}
+              </Flex>
+            </Panel>
+          ),
+          main: (
+            <Panel title="Support my open source work">
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                This extension is free. If it saves you time, a tip helps me keep building it.
+              </Text>
+              <Flex direction="column" gap="3">
+                {SUPPORT_LINKS.map(({ label, note, href, Icon }) => (
+                  <Flex key={href} asChild align="center" gap="2">
+                    <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <Icon />
+                      <Flex direction="column" style={{ flex: 1, minWidth: 0 }}>
+                        <Text size="2">{label}</Text>
+                        <Text size="1" color="gray">{note}</Text>
+                      </Flex>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
+                  </Flex>
+                ))}
+              </Flex>
+              <Flex direction="column" gap="2" pt="2" style={{ borderTop: '1px solid var(--gray-a5)' }}>
+                {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
+                  <Flex key={label} align="center" gap="2">
+                    <Icon />
+                    <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
+                    <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                      {address}
+                    </Text>
+                    <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
+                      {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
+                    </IconButton>
+                  </Flex>
+                ))}
+              </Flex>
+            </Panel>
+          ),
+        },
+      ]}
+    />
   );
 }

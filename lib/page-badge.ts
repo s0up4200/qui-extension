@@ -19,6 +19,10 @@ export type ShownBadge = Exclude<PageBadge, { kind: 'none' }>;
 
 export const NONE: PageBadge = { kind: 'none' };
 
+export function stillDownloading(badge: PageBadge): boolean {
+  return (badge.kind === 'has-release' || badge.kind === 'have-torrent') && !badge.ready;
+}
+
 export function badgesFromDuplicates(instance: Instance, duplicates: DuplicateTorrent[]): Map<string, PageBadge> {
   const badges = new Map<string, PageBadge>();
   for (const torrent of duplicates) {

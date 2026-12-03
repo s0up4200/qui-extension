@@ -71,6 +71,19 @@ describe('torrentLink', () => {
     expect(link('https://tracker.test/torrents/123')).toMatchObject({ row: 'row', anchor: 'a', fileUrl: undefined });
   });
 
+  test('a link to another host is no torrent link, whatever its shape', () => {
+    const elsewhere = [
+      'https://files.elsewhere.test/screens.torrent',
+      'https://elsewhere.test/torrents/download/123',
+      'https://elsewhere.test/torrents/123',
+      'https://elsewhere.test/download/some-film-2025-1080p-web-dl-grp.501',
+      'https://elsewhere.test/torrents.php?action=download&id=99',
+    ];
+    const { link } = page(LIST, elsewhere.map((href) => `<a href="${href.replace('&', '&amp;')}">x</a>`).join(''));
+
+    for (const href of elsewhere) expect(link(href)).toBeNull();
+  });
+
   test('ignores links that are not torrents', () => {
     const { link } = page(LIST, `
       <a href="https://tracker.test/torrents/some-film-2025-1080p-web-dl-grp.501">b</a>

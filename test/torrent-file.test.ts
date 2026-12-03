@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { blobFromTorrentFile, fetchTorrentInPage, torrentName } from '../lib/torrent-file';
+import { addedNotice, blobFromTorrentFile, fetchTorrentInPage, torrentName } from '../lib/torrent-file';
 
 const realFetch = globalThis.fetch;
 
@@ -100,4 +100,13 @@ describe('torrentName', () => {
       expect(torrentName(file(text))).toBe('');
     },
   );
+});
+
+describe('addedNotice', () => {
+  test('names the torrent, the instance, and the category, and for a click on a page the host it came from', () => {
+    expect(addedNotice('Some.Show.S01', 'seedbox', 'tv')).toBe('Added Some.Show.S01 to seedbox / tv');
+    expect(addedNotice('', 'seedbox', '')).toBe('Added the torrent to seedbox');
+    expect(addedNotice('Some.Show.S01', 'seedbox', 'tv', 'https://list.test/torrents?page=2'))
+      .toBe('Added Some.Show.S01 to seedbox / tv, from list.test');
+  });
 });
