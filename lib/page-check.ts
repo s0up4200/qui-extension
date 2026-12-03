@@ -46,6 +46,7 @@ interface TorrentRow {
   element: Element;
   links: Element[];
   urls: Set<string>;
+  known?: true;
   magnet?: Magnet;
   fileUrl?: string;
   fileListId?: string;
@@ -284,6 +285,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         found.push(row);
       }
       row.links.push(link);
+      row.known ??= torrent.known;
       if (!torrent.details) row.urls.add(link.href);
       row.magnet ??= torrent.magnet;
       row.fileUrl ??= torrent.fileUrl;
@@ -774,7 +776,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
     if (path.some((node) => isOurs(node as Node))) return null;
     const link = path.find((node): node is HTMLAnchorElement => node instanceof view.HTMLAnchorElement && node.hasAttribute('href'));
     const row = link && rowOf(link);
-    if (!link || !row || !row.links.includes(link) || !row.urls.has(link.href)) return null;
+    if (!link || !row?.known || !row.links.includes(link) || !row.urls.has(link.href)) return null;
     const clicked = path[0];
     if (!plainInSight(link) || (clicked instanceof view.Element && !plainInSight(clicked))) return null;
     return { row, link };

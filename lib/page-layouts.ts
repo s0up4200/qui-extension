@@ -11,6 +11,7 @@ export interface FoundLink {
   source?: string;
   // The link opens the torrent's details page; it marks a row with no download link.
   details?: true;
+  known?: true;
 }
 
 export type RowName = { name: string; element?: Element } | { fileListId: string };
@@ -297,7 +298,7 @@ export function readLayout(document: Document): PageLayout {
       const found = shapeOf(link);
       if (!found) return null;
       const { shape, url, download } = found;
-      if (!download) return { row: link.closest('tr, li') ?? link, anchor: link, details: true };
+      if (!download) return { row: link.closest('tr, li') ?? link, anchor: link, details: true, known: true };
       const page = current().page;
       const row = link.closest('tr, li') ?? link;
       if (shape.unnamedRows) unnamed.add(row);
@@ -308,6 +309,7 @@ export function readLayout(document: Document): PageLayout {
         fileUrl: link.href,
         fileListId: statedName(row) ? undefined : shape.fileListId?.(url, page),
         source: sourceOf(url, shape.torrentId?.(url)),
+        known: true,
       };
     },
 

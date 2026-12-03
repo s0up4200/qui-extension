@@ -631,6 +631,25 @@ describe('clicks on a site with click targets', () => {
     expect(page.sent).toEqual([]);
   });
 
+  test('a magnet or a download link that another member posts, outside a row the layout knows, goes to the browser', async () => {
+    const posted = `magnet:?xt=urn:btih:${'9'.repeat(40)}&dn=Screens`;
+    const elsewhere = 'https://files.elsewhere.test/screens.torrent';
+    const page = load(`<!DOCTYPE html><html><body>
+      <table><tr><td><a href="/torrents/103">${UNSEEN}</a> <a href="${MAGNET_103}">M</a></td></tr></table>
+      <ul><li><a href="https://list.test/users/bob">bob</a>: <a href="${posted}">Screenshots here</a> <a href="${elsewhere}">or here</a></li></ul>
+    </body></html>`, 'https://list.test/torrents/103', { clickChoices: adds('movies') });
+    await page.check.ready;
+    await page.settled();
+    page.sent.length = 0;
+
+    expect(page.clickLink(posted)).toBe(false);
+    expect(page.clickLink(elsewhere)).toBe(false);
+    expect(page.clickLink(MAGNET_103)).toBe(true);
+    await page.settled();
+
+    expect(page.sent).toEqual([chose(MAGNET_103, adds('movies')[0]!)]);
+  });
+
   test('without click targets, a click goes to the browser, and targets from the background apply at once', async () => {
     const page = await checkedPage({ clickChoices: [] });
 
