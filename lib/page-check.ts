@@ -598,6 +598,7 @@ export function startPageCheck(deps: PageCheckDeps): PageCheck {
         });
       };
       const click = (event: MouseEvent) => {
+        if (!event.isTrusted) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         const target = event.target as Element;

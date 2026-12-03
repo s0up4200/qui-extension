@@ -183,6 +183,13 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     return event.defaultPrevented;
   }
 
+  function clickOn(selector: string, trusted = true) {
+    const event = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    if (trusted) Object.defineProperty(event, 'isTrusted', { value: true });
+    document.querySelector(selector)!.dispatchEvent(event as unknown as Event);
+    return event.defaultPrevented;
+  }
+
   function panel() {
     const host = document.querySelector('qui-panel[data-qui-badge]');
     const root = host && badgeRoot(host);
@@ -203,7 +210,7 @@ function load(page: string, url: string, answers: Answers, nameSelector = '') {
     target.dispatchEvent(event as unknown as Event);
   }
 
-  return { window, document, check, requests, sent, settled, badges, button, click, clickLink, panel, press, ticks, waitsBeforeFileList };
+  return { window, document, check, requests, sent, settled, badges, button, click, clickLink, clickOn, panel, press, ticks, waitsBeforeFileList };
 }
 
 function expectOnlyAllowedRequests(requests: string[]) {
@@ -1069,15 +1076,15 @@ describe('a numbered list without magnets', () => {
     expect(page.sent.filter((r) => r.type === 'check-release').map((r) => r.name)).toEqual(['bob', 'bob', 'bob']);
   });
 
-  test('picking a release name finds the name in every row', async () => {
+  test('picking a release name finds the name in every row, and a click that the page\'s own script makes picks nothing', async () => {
     const page = load('numbered-list-no-magnets.html', 'https://list.test/torrents', {}, '.torrent-search--list__uploader a');
     await page.check.ready;
     await page.settled();
     page.sent.length = 0;
 
     const picked = page.check.pick();
-    page.document.querySelector('tr[data-torrent-id="202"] .torrent-search--list__name')!
-      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    expect(page.clickOn('tr[data-torrent-id="203"] .torrent-search--list__uploader', false)).toBe(false);
+    page.clickOn('tr[data-torrent-id="202"] .torrent-search--list__name');
     expect(await picked).toEqual({
       ok: true,
       selector: 'td.torrent-search--list__overview > div > a.torrent-search--list__name',
@@ -1219,8 +1226,7 @@ describe('a list whose rows show a format line under the page title', () => {
     page.sent.length = 0;
 
     const picked = page.check.pick();
-    page.document.querySelector('#resulttorrent502 .text-compact')!
-      .dispatchEvent(new page.window.MouseEvent('click', { bubbles: true }) as unknown as Event);
+    page.clickOn('#resulttorrent502 .text-compact');
     expect(await picked).toMatchObject({ ok: true });
     await page.settled();
 
