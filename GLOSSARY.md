@@ -24,6 +24,14 @@ _Avoid_: Custom path, manual path
 The qui server address, the API key, and the optional Basic Auth login that the extension uses to reach qui.
 _Avoid_: config, server settings
 
+**Secret**:
+The API key or the Basic Auth password of the connection.
+_Avoid_: credential, token
+
+**Secret store**:
+The place in the browser where the extension keeps the secrets, out of reach of a script in a page.
+_Avoid_: vault, key store
+
 **Server access**:
 The browser's permission for the extension to reach the address of the qui server.
 _Avoid_: host permission

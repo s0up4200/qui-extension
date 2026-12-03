@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import puppeteer, { type Browser, type Page, type Target } from 'puppeteer-core';
 
 declare const chrome: typeof import('wxt/browser').browser;
 
@@ -34,7 +34,13 @@ export interface ExtensionBrowser {
   webPage(url: string): Promise<Page>;
   front(page: Page): Promise<void>;
   pages(): Promise<Page[]>;
+  restart(): Promise<void>;
+  stopBackground(): Promise<void>;
   close(): Promise<void>;
+}
+
+interface BiDi {
+  send(method: string, params: object): Promise<{ result: Record<string, any> }>;
 }
 
 function chromeIdOf(folder: string): string {
@@ -67,7 +73,37 @@ function copyBuildWithAccess(builds: string, name: BrowserName, origins: string[
   return { folder, profile, geckoId: manifest.browser_specific_settings?.gecko?.id };
 }
 
-async function start(name: BrowserName, folder: string, profile: string, geckoId: string | undefined): Promise<{ browser: Browser; base: string }> {
+async function stopChromeBackground(browser: Browser, base: string): Promise<void> {
+  const isBackground = (target: Target) => target.type() === 'service_worker' && target.url().startsWith(base);
+  const worker = await (await browser.waitForTarget(isBackground, { timeout: PAGE_LOAD_MS })).worker();
+  if (!worker) throw new Error('Chrome gave no handle to the service worker.');
+  await worker.close();
+  const deadline = Date.now() + CLOSE_MS;
+  while (browser.targets().some(isBackground)) {
+    if (Date.now() > deadline) throw new Error('The service worker did not stop.');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+async function stopFirefoxBackground(browser: Browser, geckoId: string): Promise<void> {
+  const { connection } = browser as unknown as { connection: BiDi };
+  const tree = await connection.send('browsingContext.getTree', { 'moz:scope': 'chrome' });
+  const answer = await connection.send('script.evaluate', {
+    target: { context: tree.result.contexts[0].context },
+    awaitPromise: true,
+    expression: `(async () => {
+      const { extension } = WebExtensionPolicy.getByID(${JSON.stringify(geckoId)});
+      await extension.terminateBackground({ ignoreDevToolsAttached: true });
+      return extension.backgroundState;
+    })()`,
+  });
+  const state = answer.result.result?.value;
+  if (state !== 'stopped') throw new Error(`The background page did not stop: ${JSON.stringify(answer.result)}`);
+}
+
+async function start(
+  name: BrowserName, folder: string, profile: string, geckoId: string | undefined, alwaysPrivate: boolean,
+): Promise<{ browser: Browser; base: string }> {
   if (name === 'chrome') {
     const browser = await puppeteer.launch({
       browser: 'chrome', executablePath: binary(name), headless: true, enableExtensions: [folder], defaultViewport: VIEWPORT, userDataDir: profile,
@@ -84,17 +120,31 @@ async function start(name: BrowserName, folder: string, profile: string, geckoId
     defaultViewport: VIEWPORT,
     userDataDir: profile,
     env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
-    extraPrefsFirefox: { 'extensions.webextensions.uuids': JSON.stringify({ [geckoId]: FIREFOX_UUID }) },
+    extraPrefsFirefox: {
+      'extensions.webextensions.uuids': JSON.stringify({ [geckoId]: FIREFOX_UUID }),
+      'extensions.webextensions.keepUuidOnUninstall': true,
+      'extensions.webextensions.keepStorageOnUninstall': true,
+      'browser.privatebrowsing.autostart': alwaysPrivate,
+    },
   });
-  await browser.installExtension(folder);
+  const { connection } = browser as unknown as { connection: BiDi };
+  await connection.send('webExtension.install', { extensionData: { type: 'path', path: folder }, 'moz:allowPrivateBrowsing': alwaysPrivate });
   return { browser, base: `moz-extension://${FIREFOX_UUID}` };
 }
 
-export async function launch(name: BrowserName, builds: string, origins: string[]): Promise<ExtensionBrowser> {
+export async function launch(
+  name: BrowserName, builds: string, origins: string[], { alwaysPrivate = false } = {},
+): Promise<ExtensionBrowser> {
+  if (alwaysPrivate && name !== 'firefox') throw new Error('Only Firefox has a mode that is always private.');
   const { folder, profile, geckoId } = copyBuildWithAccess(builds, name, origins);
-  const { browser, base } = await start(name, folder, profile, geckoId);
+  let { browser, base } = await start(name, folder, profile, geckoId, alwaysPrivate);
   const protocol = new URL(base).protocol;
   const extensionPages = new WeakSet<Page>();
+  async function close(): Promise<void> {
+    const closed = browser.close().then(() => true, () => false);
+    const waited = new Promise<false>((resolve) => setTimeout(() => resolve(false), CLOSE_MS));
+    if (!(await Promise.race([closed, waited]))) browser.process()?.kill('SIGKILL');
+  }
   return {
     name,
     version: await browser.version(),
@@ -127,10 +177,11 @@ export async function launch(name: BrowserName, builds: string, origins: string[
       });
     },
     pages: () => browser.pages(),
-    async close() {
-      const closed = browser.close().then(() => true, () => false);
-      const waited = new Promise<false>((resolve) => setTimeout(() => resolve(false), CLOSE_MS));
-      if (!(await Promise.race([closed, waited]))) browser.process()?.kill('SIGKILL');
+    async restart() {
+      await close();
+      ({ browser, base } = await start(name, folder, profile, geckoId, alwaysPrivate));
     },
+    stopBackground: () => (name === 'chrome' ? stopChromeBackground(browser, base) : stopFirefoxBackground(browser, geckoId!)),
+    close,
   };
 }

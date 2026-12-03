@@ -4,7 +4,7 @@ import { sendToBackground } from '@/lib/messaging';
 import { allSiteSettings, pageChecks, pageCheckSites, type SiteSettings } from '@/lib/page-check-sites';
 import { ClickTargetPicker } from '@/components/ClickTargetPicker';
 import { Panel, PanelText } from '@/components/settings-kit';
-import { errorMessage } from '@/lib/requests';
+import { errorMessage, PAGE_CHECKS_NEED_A_SECRET_STORE } from '@/lib/requests';
 
 function isValidSelector(selector: string): boolean {
   try {
@@ -98,7 +98,12 @@ export function usePageChecksOn(): boolean {
 
 export function PageChecksPanel() {
   const on = usePageChecksOn();
+  const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    sendToBackground({ type: 'page-checks-blocked' }).then(setBlocked, (err) => setError(errorMessage(err)));
+  }, []);
 
   async function toggle(next: boolean) {
     setError(null);
@@ -110,13 +115,14 @@ export function PageChecksPanel() {
   }
 
   return (
-    <Panel title="Page checks" action={<Switch checked={on} onCheckedChange={toggle} />}>
+    <Panel title="Page checks" action={<Switch checked={on} disabled={blocked && !on} onCheckedChange={toggle} />}>
       <PanelText>
         Mark the torrents that qui already has on tracker pages, and add one with a click. While this is off, no page is checked.
       </PanelText>
       <PanelText>
         A check reads the torrent links of the page and asks your qui about them. Page checks never download a .torrent file, so browsing never shows up in a tracker's download log.
       </PanelText>
+      {blocked && <PanelText>{PAGE_CHECKS_NEED_A_SECRET_STORE}</PanelText>}
       {error && <Text size="1" color="red">{error}</Text>}
     </Panel>
   );

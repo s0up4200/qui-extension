@@ -239,7 +239,11 @@ export default function App() {
       await wantedOptionsTab.removeValue();
       setLoading(false);
     }
-    load();
+    load().catch((err) => {
+      setStatus('error');
+      setMessage(errorMessage(err));
+      setLoading(false);
+    });
     return wantedOptionsTab.watch((wanted) => {
       if (!wanted) return;
       setTab(wanted);

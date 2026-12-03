@@ -3,6 +3,7 @@ import type { RefreshResult } from './cache';
 import type { Connection, saveConnection } from './connection';
 import type { CrossSeedSelection, PendingCrossSeed } from './pending-cross-seed';
 import type { PendingOneTimePath } from './pending-one-time-path';
+import type { Secrets } from './secret-store';
 import type { AnswerCache } from './answer-cache';
 import { sameChoice, type ClickChoice, type ClickTarget } from './click-targets';
 import type { PickResult } from './page-check';
@@ -15,6 +16,7 @@ export interface RequestSender {
   frameId?: number;
   url?: string;
   contentScript?: boolean;
+  extensionPage?: boolean;
 }
 
 export const CONTENT_SCRIPT_REQUESTS = [
@@ -34,11 +36,13 @@ export function requestSender(
   sender: { tab?: { id?: number }; frameId?: number; url?: string },
   extensionUrl: string,
 ): RequestSender {
+  const extensionPage = sender.url?.startsWith(extensionUrl) === true;
   return {
     tabId: sender.tab?.id,
     frameId: sender.frameId,
     url: sender.url,
-    contentScript: sender.tab !== undefined && !sender.url?.startsWith(extensionUrl),
+    contentScript: sender.tab !== undefined && !extensionPage,
+    extensionPage,
   };
 }
 
@@ -67,6 +71,7 @@ export interface PageDeps {
   setClickTargets(site: string, targets: ClickTarget[]): Promise<void>;
   addFromPage(link: PageLink, target: ClickTarget): Promise<void>;
   savePick(pageUrl: string | undefined, result: PickResult): Promise<void>;
+  secretsInReachOfPages(): Promise<boolean>;
 }
 
 export interface ReleaseCheck {
@@ -77,6 +82,9 @@ export interface ReleaseCheck {
 export type NameChecks = 'allowed' | 'refused' | 'no-instances';
 
 export const PAGE_CHECKS_OFF = 'Page checks are off. Turn them on in the extension options.';
+export const PAGE_CHECKS_NEED_A_SECRET_STORE =
+  'Page checks are off, because this browser gives the extension no place for the API key that a script in a page cannot read. '
+  + 'In Firefox, that is the case while "Never remember history" is on.';
 const NAME_CHECKS_REFUSED = 'name-checks-refused';
 const RELEASE_NAME_MAX = 300;
 
@@ -86,6 +94,7 @@ export interface RequestDeps {
   oneTimePath: PendingOneTimePath;
   refresh(): Promise<RefreshResult>;
   saveConnection: typeof saveConnection;
+  readSecrets(): Promise<Secrets>;
   notify(title: string, message: string): void;
   pages: PageDeps;
   answers: AnswerCache;
@@ -119,7 +128,7 @@ function pageLink(linkUrl: string, sender: RequestSender): PageLink {
   return { tabId: sender.tabId, frameId: sender.frameId ?? 0, linkUrl, pageUrl: sender.url };
 }
 
-export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, notify, pages, answers }: RequestDeps) {
+export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, saveConnection, readSecrets, notify, pages, answers }: RequestDeps) {
   async function exactBadges(
     kind: 'hash' | 'source',
     keys: string[],
@@ -182,7 +191,7 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
 
   function whilePageChecksOn(handler: (...args: never[]) => Promise<unknown>) {
     return async (...args: never[]) => {
-      if (!(await pages.pageChecksOn())) throw new Error(PAGE_CHECKS_OFF);
+      if (!(await pages.pageChecksOn()) || await pages.secretsInReachOfPages()) throw new Error(PAGE_CHECKS_OFF);
       return handler(...args);
     };
   }
@@ -195,6 +204,10 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
       } finally {
         await answers.clear();
       }
+    },
+    'read-secrets': async (_params: object, sender: RequestSender = {}) => {
+      if (!sender.extensionPage) throw new Error('Only a page of the extension can read the secrets');
+      return readSecrets();
     },
     'test-connection': () => qui.getInstances(),
     'refresh-cache': () => refresh(),
@@ -306,7 +319,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     ) => {
       return pages.openCrossSeed(pageLink(linkUrl, sender), instanceId);
     },
+    'page-checks-blocked': () => pages.secretsInReachOfPages(),
     'set-page-checks': async ({ on }: { on: boolean }) => {
+      if (on && await pages.secretsInReachOfPages()) throw new Error(PAGE_CHECKS_NEED_A_SECRET_STORE);
       await pages.setPageChecks(on);
       if (!on) await answers.clear();
     },

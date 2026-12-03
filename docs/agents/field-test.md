@@ -28,6 +28,8 @@ A change to a page check, a click to qui, the popup, the options page, or a back
 - The toolbar popup. The rig opens `popup.html` as a tab behind the tracker page, and the copy of the build gets access to `http://127.0.0.1/*` in its manifest. So the `activeTab` grant and the permission prompt never run.
 - The context menus, the cross-seed window, and the "Other path…" window. No check covers them yet.
 - The text of a notice. The rig reads only the notice id.
+- A private window in a normal Firefox. A third run starts Firefox with every window private, where the extension has no IndexedDB, and checks only the connection and the page checks switch.
+- An update from the released version. The rig writes the two old storage keys itself, then restarts the browser.
 
 ## Traps
 
@@ -37,4 +39,6 @@ A change to a page check, a click to qui, the popup, the options page, or a back
 - In Firefox, a script from `evaluateOnNewDocument` does not run on an extension page, `bringToFront` is refused there, and `goto` to it times out although the page loads. `extensionPage` and `front` in `rig/browsers.ts` handle all three.
 - In Firefox, a tab match pattern takes no port. Find a tab by its full URL.
 - The chooser lists "Cross-seed in qui" first, so its key 2 is the first click target.
+- A Firefox restart removes the extension, because the rig installs it as a temporary add-on. Two prefs keep its id and its storage, and `restart` in `rig/browsers.ts` installs it again.
+- `stopBackground` stops the Firefox background page from a script with browser privileges, which needs `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS`.
 - `puppeteer-core` has an exact version in `package.json`. It drives Firefox over WebDriver BiDi, which changes between versions, so run the rig in both browsers after a bump.

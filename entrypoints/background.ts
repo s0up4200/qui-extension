@@ -20,7 +20,8 @@ import { listenForRequests, type FetchTorrentResponse, type TorrentFileData } fr
 import { createRequestHandlers, errorMessage, PAGE_CHECKS_OFF, type PageDeps, type PageLink } from '@/lib/requests';
 import { createAnswerCache, type CacheEntries } from '@/lib/answer-cache';
 import { clickChoices, type ClickChoice } from '@/lib/click-targets';
-import { loadConnection, normalizeUrl, saveConnection } from '@/lib/connection';
+import { holdSecrets, loadConnection, normalizeUrl, saveConnection, secretsInReachOfPages } from '@/lib/connection';
+import { secretStore } from '@/lib/secret-store';
 import {
   lastPick,
   PAGE_CHECK_SCRIPT_FILE,
@@ -303,6 +304,21 @@ async function turnOffSite(site: string): Promise<void> {
   }
 }
 
+async function switchPageChecks(on: boolean): Promise<void> {
+  await pageChecks.setValue(on);
+  await registerAutomaticSites();
+  if (!on) await stopPageChecks();
+}
+
+function keepPageChecksOffWhileSecretsAreInReach(): void {
+  oneSiteChangeAtATime(async () => {
+    if (await pageChecks.getValue() && await secretsInReachOfPages()) {
+      await switchPageChecks(false);
+      await answers.clear();
+    }
+  }).catch((err) => console.error('Could not turn off page checks at the start of the background:', err));
+}
+
 const pages: PageDeps = {
   async instances() {
     const [cache, enabled] = await Promise.all([cachedData.getValue(), enabledInstances.getValue()]);
@@ -321,11 +337,7 @@ const pages: PageDeps = {
     return pageChecks.getValue();
   },
   setPageChecks(on) {
-    return oneSiteChangeAtATime(async () => {
-      await pageChecks.setValue(on);
-      await registerAutomaticSites();
-      if (!on) await stopPageChecks();
-    });
+    return oneSiteChangeAtATime(() => switchPageChecks(on));
   },
   wantAutomaticSite(site) {
     return oneSiteChangeAtATime(() => wantedAutomaticSite.setValue(site));
@@ -356,6 +368,7 @@ const pages: PageDeps = {
     });
   },
   pageAdded,
+  secretsInReachOfPages,
   clickChoices(pageUrl) {
     return siteChoices(siteOf(pageUrl));
   },
@@ -384,6 +397,8 @@ const pages: PageDeps = {
 };
 
 export default defineBackground(() => {
+  holdSecrets(secretStore(indexedDB));
+  keepPageChecksOffWhileSecretsAreInReach();
   browser.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
     ?.catch((err) => console.error('Could not keep the settings from content scripts:', err));
 
@@ -440,6 +455,10 @@ export default defineBackground(() => {
     oneTimePath: pendingOneTimePath,
     refresh: refreshAndRebuild,
     saveConnection,
+    async readSecrets() {
+      const { apiKey, authPassword } = await loadConnection();
+      return { apiKey, authPassword };
+    },
     notify,
     pages,
     answers,
