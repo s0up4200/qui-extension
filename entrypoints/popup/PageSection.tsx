@@ -26,6 +26,9 @@ function describeRun(run: PageCheckRun | undefined): string {
   return run.checked < run.rows ? `${found} The rest are checked as you scroll.` : found;
 }
 
+const PICK_LABEL = 'Badges missing?';
+const PICK_HINT = 'Click one release name on the page, so the extension knows where this site puts them.';
+
 function describePick(pick: PickOutcome): string | null {
   if (pick.ok) return 'Release names on this site now come from your pick.';
   if (pick.reason === 'cancelled') return null;
@@ -140,7 +143,7 @@ export function PageSection() {
         )}
         <Flex align="center" justify="between" gap="2" style={{ padding: '8px 14px' }}>
           <Text size="1" style={{ color: 'var(--color-muted)' }}>Checked automatically</Text>
-          <Button size="1" variant="ghost" onClick={pickName}>Pick release name</Button>
+          <Button size="1" variant="ghost" title={PICK_HINT} onClick={pickName}>{PICK_LABEL}</Button>
         </Flex>
         {noteText && <Box style={{ padding: '0 14px 10px' }}>{noteText}</Box>}
       </Box>
@@ -176,8 +179,8 @@ export function PageSection() {
               <Text size="1" style={{ color: 'var(--color-muted)' }}>Check this site automatically</Text>
               <Switch size="1" checked={automatic} onCheckedChange={toggleAutomatic} />
             </Flex>
-            <Button size="1" variant="ghost" onClick={pickName} style={{ alignSelf: 'flex-start' }}>
-              Pick the release name on this page
+            <Button size="1" variant="ghost" title={PICK_HINT} onClick={pickName} style={{ alignSelf: 'flex-start' }}>
+              {PICK_LABEL}
             </Button>
           </>
         )}

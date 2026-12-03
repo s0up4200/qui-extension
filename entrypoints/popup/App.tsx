@@ -20,10 +20,10 @@ function openOptions() {
   browser.runtime.openOptionsPage();
 }
 
-function Header() {
+function TitleBar() {
   return (
-    <Flex justify="between" align="center" mb="4">
-      <Text size="3" weight="medium" style={{ color: 'var(--color-text)' }}>Favorites</Text>
+    <Flex justify="between" align="center">
+      <Text size="4" weight="bold" style={{ color: 'var(--color-text)' }}>qui</Text>
       <Flex align="center" gap="1">
         <IconButton
           variant="ghost"
@@ -48,12 +48,20 @@ function Header() {
   );
 }
 
+function Header() {
+  return (
+    <Box mb="4">
+      <Text size="3" weight="medium" style={{ color: 'var(--color-text)' }}>Favorites</Text>
+    </Box>
+  );
+}
+
 function Empty({ children }: { children: string }) {
   return (
     <Box style={{ width: 320, padding: 20, background: 'var(--color-background)' }}>
-      <Flex align="center" style={{ marginBottom: 8 }}>
-        <Text size="4" weight="bold" style={{ color: 'var(--color-text)' }}>qui</Text>
-      </Flex>
+      <Box style={{ marginBottom: 8 }}>
+        <TitleBar />
+      </Box>
       <Header />
       <Box
         style={{
@@ -129,9 +137,9 @@ export default function App() {
 
   return (
     <Box style={{ width: 320, background: 'var(--color-background)' }}>
-      <Flex align="center" style={{ padding: '14px 20px 0' }}>
-        <Text size="4" weight="bold" style={{ color: 'var(--color-text)' }}>qui</Text>
-      </Flex>
+      <Box style={{ padding: '14px 20px 0' }}>
+        <TitleBar />
+      </Box>
       <PageSection />
       {connection === 'no-access' && (
         <Box style={{ padding: '12px 20px 0' }}>
