@@ -135,7 +135,9 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
     }
     const missing = keys.filter((key) => !known.has(keyOf(key)));
     if (missing.length === 0) return found;
-    const replies = await Promise.allSettled((await pages.instances()).map((instance) => ask(instance, missing)));
+    const instances = await pages.instances();
+    if (instances.length === 0) return found;
+    const replies = await Promise.allSettled(instances.map((instance) => ask(instance, missing)));
     const failed = replies.find((a) => a.status === 'rejected');
     if (failed && replies.every((a) => a.status === 'rejected')) throw failed.reason;
     for (const reply of replies) {
@@ -187,7 +189,11 @@ export function createRequestHandlers({ qui, crossSeed, oneTimePath, refresh, sa
   const handlers = {
     'save-connection': async (connection: Connection) => {
       await answers.clear();
-      return saveConnection(connection, refresh);
+      try {
+        return await saveConnection(connection, refresh);
+      } finally {
+        await answers.clear();
+      }
     },
     'test-connection': () => qui.getInstances(),
     'refresh-cache': () => refresh(),

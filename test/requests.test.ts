@@ -966,6 +966,56 @@ describe('remembered answers', () => {
     expect(releases).toEqual(['asked', 'asked', 'asked', 'asked']);
   });
 
+  test('a check with no instance to ask keeps no answer', async () => {
+    let instances: { id: string; name: string }[] = [];
+    const { calls, fake } = counting();
+    const { handlers } = setup({ qui: fake, pages: pages({ instances: async () => instances }) });
+
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:12'] });
+    instances = [{ id: '1', name: 'seedbox' }];
+    await handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    await handleRequest(handlers, { type: 'check-sources', sources: ['album.test:12'] });
+
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a check that runs while a new connection is being saved keeps no answer, with or without instances to ask', async () => {
+    let instances: { id: string; name: string }[] = [];
+    let saved = () => {};
+    const asked: string[] = [];
+    const { handlers } = setup({
+      qui: qui({
+        checkDuplicates: async (instanceId) => {
+          asked.push(instanceId);
+          return instanceId === 'new' ? [{ hash: 'AA', name, matched_hashes: ['AA'] }] : [];
+        },
+      }),
+      pages: pages({ instances: async () => instances }),
+      saveConnection: () => new Promise((resolve) => { saved = () => resolve({ ok: true } as never); }),
+    });
+    const check = () => handleRequest(handlers, { type: 'check-hashes', hashes: ['aa'] });
+    const connection = { type: 'save-connection', url: 'https://qui.test', apiKey: 'k', authUsername: '', authPassword: '' } as const;
+
+    let saving = handleRequest(handlers, connection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await check()).toEqual({ success: true, data: {} });
+    instances = [{ id: 'new', name: 'seedbox' }];
+    saved();
+    await saving;
+    expect(await check()).toMatchObject({ data: { aa: { kind: 'have-torrent', instanceId: 'new' } } });
+
+    instances = [{ id: 'old', name: 'seedbox' }];
+    saving = handleRequest(handlers, connection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await check()).toEqual({ success: true, data: {} });
+    instances = [{ id: 'new', name: 'seedbox' }];
+    saved();
+    await saving;
+    expect(await check()).toMatchObject({ data: { aa: { kind: 'have-torrent', instanceId: 'new' } } });
+    expect(asked).toEqual(['new', 'old', 'new']);
+  });
+
   test('a source check asks each instance once per site, names the torrent whose comment names the source, and asks again only for a torrent still downloading', async () => {
     const { calls, fake } = counting();
     const { handlers } = setup({ qui: fake });
