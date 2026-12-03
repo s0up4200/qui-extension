@@ -125,7 +125,7 @@ body {
 
 /* Options */
 @media (min-width: 768px) {
-  .options-left-column {
+  .settings-aside {
     position: sticky;
     top: 24px;
     align-self: start;

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, Heading, Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, Grid, ScrollArea, Badge, Tabs } from '@radix-ui/themes';
+import { Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, ScrollArea, Badge } from '@radix-ui/themes';
 import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon, GlobeIcon, HeartIcon } from '@radix-ui/react-icons';
 import {
   favorites,
@@ -23,7 +23,8 @@ import { urlToOrigin, requestHostPermission } from '@/lib/permissions';
 import { connectionState, loadConnection, normalizeUrl, type Connection } from '@/lib/connection';
 import { sendToBackground } from '@/lib/messaging';
 import { errorMessage } from '@/lib/requests';
-import { PageChecks } from './PageChecks';
+import { Panel, SettingRow, SettingsTabs } from '@/components/settings-kit';
+import { PageCheckSitesPanel, PageChecksPanel } from './PageChecks';
 
 
 function BtcIcon() {
@@ -434,279 +435,231 @@ export default function App() {
     );
   }
 
+  const refreshButton = (
+    <Button variant="soft" size="1" onClick={handleRefresh} disabled={status === 'saving' || status === 'refreshing'}>
+      <ReloadIcon />
+      Refresh
+    </Button>
+  );
+
   return (
-    <Box p="6" style={{ maxWidth: 900, margin: '0 auto' }}>
-      <Tabs.Root value={tab} onValueChange={(next) => showTab(next as OptionsTab)}>
-        <Tabs.List>
-          <Tabs.Trigger value="server">Server</Tabs.Trigger>
-          <Tabs.Trigger value="menu">Menu</Tabs.Trigger>
-          <Tabs.Trigger value="page-checks">Page checks</Tabs.Trigger>
-          <Tabs.Trigger value="support">Support</Tabs.Trigger>
-        </Tabs.List>
-
-        <Box pt="5">
-          <Tabs.Content value="server">
-            <Grid columns={{ initial: '1', md: '1fr 1fr' }} gap="5" align="start">
-              <Card>
-                <Flex direction="column" gap="4">
-                  <Heading size="3">Server</Heading>
-
-                  <Flex direction="column" gap="1">
-                    <Text size="2" color="gray">Server URL</Text>
-                    <TextField.Root
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                      placeholder="http://localhost:7476"
-                    />
-                  </Flex>
-
-                  <Flex direction="column" gap="1">
-                    <Text size="2" color="gray">API Key</Text>
-                    <TextField.Root
-                      type="password"
-                      value={key}
-                      onChange={(e) => setKey(e.target.value)}
-                      placeholder="your-api-key"
-                    />
-                  </Flex>
-
-                  <Flex direction="column" gap="2">
-                    <Flex
-                      align="center"
-                      gap="2"
-                      onClick={() => setProxyAuthExpanded(!proxyAuthExpanded)}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      {proxyAuthExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                      <Text size="2" color="gray">Basic Auth</Text>
-                    </Flex>
-
-                    {proxyAuthExpanded && (
-                      <Flex direction="column" gap="2" pl="4">
-                        <Flex direction="column" gap="1">
-                          <Text size="1" color="gray">Username</Text>
-                          <TextField.Root
-                            value={authUsername}
-                            onChange={(e) => setAuthUsername(e.target.value)}
-                            placeholder="proxy username"
-                          />
-                        </Flex>
-                        <Flex direction="column" gap="1">
-                          <Text size="1" color="gray">Password</Text>
-                          <TextField.Root
-                            type="password"
-                            value={authPassword}
-                            onChange={(e) => setAuthPassword(e.target.value)}
-                            placeholder="proxy password"
-                          />
-                        </Flex>
-                        <Text size="1" color="gray">
-                          Optional. Sends Authorization header for HTTP Basic Auth.
-                        </Text>
-                      </Flex>
-                    )}
-                  </Flex>
-
-                  {needsPermission && (
-                    <Flex direction="column" gap="2">
-                      <Text size="2" color="red">
-                        qui needs permission to reach {savedConnection.url}. Grant access to reconnect.
-                      </Text>
-                      <Button color="red" onClick={handleSave}>
-                        Grant access
-                      </Button>
-                    </Flex>
-                  )}
-
-                  <Flex gap="3">
-                    <Button onClick={handleSave} disabled={status === 'saving'}>
-                      Save
-                    </Button>
-                    <Button
-                      variant="soft"
-                      onClick={handleTest}
-                      disabled={status === 'saving' || status === 'testing' || isDirty}
-                    >
-                      Test Connection
-                    </Button>
-                  </Flex>
-                  {isDirty && (
-                    <Text size="1" color="gray">
-                      Save settings to enable connection testing.
-                    </Text>
-                  )}
-
-                  {message && (
-                    <Text size="2" color={statusColor()}>
-                      {message}
-                    </Text>
-                  )}
-
-                  <Text size="1" color="gray">
-                    Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
-                  </Text>
-                </Flex>
-              </Card>
-
-              <Card>
-                <Flex direction="column" gap="3">
-                  <Flex justify="between" align="center">
-                    <Heading size="3">Instances</Heading>
-                    <Button
-                      variant="soft"
-                      size="1"
-                      onClick={handleRefresh}
-                      disabled={status === 'saving' || status === 'refreshing'}
-                    >
-                      <ReloadIcon />
-                      Refresh
-                    </Button>
-                  </Flex>
-                  {!cachedData || cachedData.instances.length === 0 ? (
-                    <Text size="2" color="gray">
-                      No instances found. Configure server and click Refresh.
-                    </Text>
-                  ) : (
-                    <Flex direction="column" gap="2">
-                      {cachedData.instances.map((instance) => {
-                        const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
-                        return (
-                          <Flex key={instance.id} align="center" justify="between" gap="3">
-                            <Text size="2" truncate>{instance.name}</Text>
-                            <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
-                          </Flex>
-                        );
-                      })}
-                    </Flex>
-                  )}
-                  <Text size="1" color="gray">
-                    The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
-                  </Text>
-                </Flex>
-              </Card>
-            </Grid>
-          </Tabs.Content>
-
-
-          
-
-          <Tabs.Content value="menu">
-            <Grid columns={{ initial: '1', md: '320px 1fr' }} gap="5">
-              <Flex direction="column" gap="4" className="options-left-column">
-                <Card>
-                  <Flex direction="column" gap="3">
-                    <Heading size="3">Menu</Heading>
-
-                    <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
-                    <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
-
-                    <Flex justify="between" align="center">
-                      <Text size="2">Instances in context menu</Text>
-                      <Flex align="center" gap="2">
-                        <Button
-                          size="1"
-                          variant="ghost"
-                          onClick={handleSelectAllInstances}
-                          disabled={!cachedData || cachedData.instances.length === 0}
-                        >
-                          All
-                        </Button>
-                        <Button
-                          size="1"
-                          variant="ghost"
-                          onClick={handleClearAllInstances}
-                          disabled={!cachedData || cachedData.instances.length === 0}
-                        >
-                          None
-                        </Button>
-                      </Flex>
-                    </Flex>
-
-                    {!cachedData || cachedData.instances.length === 0 ? (
-                      <Text size="2" color="gray">
-                        No instances found. Configure server and click Refresh.
-                      </Text>
-                    ) : (
-                      <Flex direction="column" gap="2">
-                        {cachedData.instances.map((instance) => (
-                          <Flex key={instance.id} align="center" justify="between">
-                            <Text size="2">{instance.name}</Text>
-                            <Switch
-                              size="1"
-                              checked={enabledInstanceSet.has(instance.id)}
-                              onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
-                            />
-                          </Flex>
-                        ))}
-                      </Flex>
-                    )}
-
-                  </Flex>
-                </Card>
-
-                <Card>
-                  <Flex direction="column" gap="3">
-                    <Heading size="3">Save paths</Heading>
-                    <Text size="2" color="gray">
-                      One absolute path per line. Each path is added to every instance in the context menu.
-                    </Text>
-                    <TextArea
-                      size="2"
-                      rows={4}
-                      value={savePathsText}
-                      onChange={(e) => handleSavePathsChange(e.target.value)}
-                      onBlur={handleSavePathsBlur}
-                      placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
-                      spellCheck={false}
-                    />
-                  </Flex>
-                </Card>
-
-                <Card>
-                  <Flex direction="column" gap="3">
-                    <Heading size="3">Torrent Settings</Heading>
-
-                    <Flex justify="between" align="center">
-                      <Text size="2">Add as paused</Text>
-                      <Switch checked={paused} onCheckedChange={handlePausedChange} />
-                    </Flex>
-
-                    <Flex justify="between" align="center">
-                      <Text size="2">Skip recheck</Text>
-                      <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
-                    </Flex>
-
-                  </Flex>
-                </Card>
+    <SettingsTabs
+      value={tab}
+      onChange={showTab}
+      tabs={[
+        {
+          id: 'server',
+          label: 'Server',
+          aside: (
+            <Panel title="Server">
+              <Flex direction="column" gap="1">
+                <Text size="2" color="gray">Server URL</Text>
+                <TextField.Root
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="http://localhost:7476"
+                />
               </Flex>
 
-            <Flex direction="column" gap="3">
-              <Flex justify="between" align="center" gap="3">
-                <Heading size="3">Favorites</Heading>
-                <Flex align="center" gap="2" style={{ flex: 1 }}>
-                  <TextField.Root
-                    size="2"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                    placeholder="Filter..."
-                    style={{ flex: 1 }}
-                  >
-                    <TextField.Slot>
-                      <MagnifyingGlassIcon height="14" width="14" />
-                    </TextField.Slot>
-                  </TextField.Root>
-                  <Button
-                    variant="soft"
-                    size="2"
-                    onClick={handleRefresh}
-                    disabled={status === 'saving' || status === 'refreshing'}
-                  >
-                    <ReloadIcon />
-                    Refresh
+              <Flex direction="column" gap="1">
+                <Text size="2" color="gray">API Key</Text>
+                <TextField.Root
+                  type="password"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  placeholder="your-api-key"
+                />
+              </Flex>
+
+              <Flex direction="column" gap="2">
+                <Flex
+                  align="center"
+                  gap="2"
+                  onClick={() => setProxyAuthExpanded(!proxyAuthExpanded)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {proxyAuthExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                  <Text size="2" color="gray">Basic Auth</Text>
+                </Flex>
+
+                {proxyAuthExpanded && (
+                  <Flex direction="column" gap="2" pl="4">
+                    <Flex direction="column" gap="1">
+                      <Text size="1" color="gray">Username</Text>
+                      <TextField.Root
+                        value={authUsername}
+                        onChange={(e) => setAuthUsername(e.target.value)}
+                        placeholder="proxy username"
+                      />
+                    </Flex>
+                    <Flex direction="column" gap="1">
+                      <Text size="1" color="gray">Password</Text>
+                      <TextField.Root
+                        type="password"
+                        value={authPassword}
+                        onChange={(e) => setAuthPassword(e.target.value)}
+                        placeholder="proxy password"
+                      />
+                    </Flex>
+                    <Text size="1" color="gray">
+                      Optional. Sends Authorization header for HTTP Basic Auth.
+                    </Text>
+                  </Flex>
+                )}
+              </Flex>
+
+              {needsPermission && (
+                <Flex direction="column" gap="2">
+                  <Text size="2" color="red">
+                    qui needs permission to reach {savedConnection.url}. Grant access to reconnect.
+                  </Text>
+                  <Button color="red" onClick={handleSave}>
+                    Grant access
                   </Button>
                 </Flex>
-              </Flex>
+              )}
 
+              <Flex gap="3">
+                <Button onClick={handleSave} disabled={status === 'saving'}>
+                  Save
+                </Button>
+                <Button
+                  variant="soft"
+                  onClick={handleTest}
+                  disabled={status === 'saving' || status === 'testing' || isDirty}
+                >
+                  Test Connection
+                </Button>
+              </Flex>
+              {isDirty && (
+                <Text size="1" color="gray">
+                  Save settings to enable connection testing.
+                </Text>
+              )}
+
+              {message && (
+                <Text size="2" color={statusColor()}>
+                  {message}
+                </Text>
+              )}
+
+              <Text size="1" color="gray">
+                Needs qBittorrent 5.0 or newer: folder suggestions in “Other path…”, and blue page badges for .torrent links.
+              </Text>
+            </Panel>
+          ),
+          main: (
+            <Panel title="Instances" action={refreshButton}>
+              {!cachedData || cachedData.instances.length === 0 ? (
+                <Text size="2" color="gray">
+                  No instances found. Configure server and click Refresh.
+                </Text>
+              ) : (
+                <Flex direction="column" gap="2">
+                  {cachedData.instances.map((instance) => {
+                    const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
+                    return (
+                      <Flex key={instance.id} align="center" justify="between" gap="3">
+                        <Text size="2" truncate>{instance.name}</Text>
+                        <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
+                      </Flex>
+                    );
+                  })}
+                </Flex>
+              )}
+              <Text size="1" color="gray">
+                The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
+              </Text>
+            </Panel>
+          ),
+        },
+        {
+          id: 'menu',
+          label: 'Menu',
+          aside: (
+            <>
+              <Panel title="Menu">
+                <PositionSelect label="Cross-seed menu" offLabel="Disabled" value={crossSeedPosition} onChange={handleCrossSeedPositionChange} />
+                <PositionSelect label="Other path… in menu" offLabel="Off" value={otherPathPosition} onChange={handleOtherPathPositionChange} />
+
+                <Flex justify="between" align="center">
+                  <Text size="2">Instances in context menu</Text>
+                  <Flex align="center" gap="2">
+                    <Button
+                      size="1"
+                      variant="ghost"
+                      onClick={handleSelectAllInstances}
+                      disabled={!cachedData || cachedData.instances.length === 0}
+                    >
+                      All
+                    </Button>
+                    <Button
+                      size="1"
+                      variant="ghost"
+                      onClick={handleClearAllInstances}
+                      disabled={!cachedData || cachedData.instances.length === 0}
+                    >
+                      None
+                    </Button>
+                  </Flex>
+                </Flex>
+
+                {!cachedData || cachedData.instances.length === 0 ? (
+                  <Text size="2" color="gray">
+                    No instances found. Configure server and click Refresh.
+                  </Text>
+                ) : (
+                  <Flex direction="column" gap="2">
+                    {cachedData.instances.map((instance) => (
+                      <Flex key={instance.id} align="center" justify="between">
+                        <Text size="2">{instance.name}</Text>
+                        <Switch
+                          size="1"
+                          checked={enabledInstanceSet.has(instance.id)}
+                          onCheckedChange={(checked) => handleInstanceToggle(instance.id, checked)}
+                        />
+                      </Flex>
+                    ))}
+                  </Flex>
+                )}
+              </Panel>
+              <Panel title="Save paths">
+                <Text size="2" color="gray">
+                  One absolute path per line. Each path is added to every instance in the context menu.
+                </Text>
+                <TextArea
+                  size="2"
+                  rows={4}
+                  value={savePathsText}
+                  onChange={(e) => handleSavePathsChange(e.target.value)}
+                  onBlur={handleSavePathsBlur}
+                  placeholder={'/data/downloads/movies\nD:\\Downloads\\Music'}
+                  spellCheck={false}
+                />
+              </Panel>
+              <Panel title="Torrent settings">
+                <SettingRow label="Add as paused">
+                  <Switch checked={paused} onCheckedChange={handlePausedChange} />
+                </SettingRow>
+                <SettingRow label="Skip recheck">
+                  <Switch checked={skipCheck} onCheckedChange={handleSkipChange} />
+                </SettingRow>
+              </Panel>
+            </>
+          ),
+          main: (
+            <Panel title="Favorites" action={refreshButton}>
+              <TextField.Root
+                size="2"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter..."
+                style={{ flex: 1 }}
+              >
+                <TextField.Slot>
+                  <MagnifyingGlassIcon height="14" width="14" />
+                </TextField.Slot>
+              </TextField.Root>
               <Flex align="center" gap="2" px="2">
                 <Switch size="1" checked={favsOnly} onCheckedChange={handleFavsOnlyChange} />
                 <Text size="1" color="gray">Only show favorites in context menu</Text>
@@ -792,82 +745,76 @@ export default function App() {
                   </Flex>
                 )}
               </ScrollArea>
-            </Flex>
-            </Grid>
-          </Tabs.Content>
-
-          <Tabs.Content value="page-checks">
-            <PageChecks />
-          </Tabs.Content>
-
-          <Tabs.Content value="support">
-            <Grid columns={{ initial: '1', md: '1fr 1fr' }} gap="5" align="start">
-              <Card>
-                <Flex direction="column" gap="3">
-                  <Flex align="baseline" gap="2">
-                    <Heading size="3">soup</Heading>
-                    <Text size="2" color="gray">@s0up4200</Text>
+            </Panel>
+          ),
+        },
+        {
+          id: 'page-checks',
+          label: 'Page checks',
+          aside: <PageChecksPanel />,
+          main: <PageCheckSitesPanel />,
+        },
+        {
+          id: 'support',
+          label: 'Support',
+          aside: (
+            <Panel title="soup" action={<Text size="2" color="gray">@s0up4200</Text>}>
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                Software developer from Norway, building open-source tools in the self-hosted space. Creator of qui and maintainer in the autobrr ecosystem.
+              </Text>
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                Dad of two. When I'm not writing code or chasing kids, I'm probably tweaking my home infrastructure or diving into yet another side project.
+              </Text>
+              <Flex direction="column" gap="2" pt="1">
+                {ABOUT_LINKS.map(({ label, href, Icon }) => (
+                  <Flex key={href} asChild align="center" gap="2">
+                    <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <Icon />
+                      <Text size="2">{label}</Text>
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
                   </Flex>
-                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
-                    Software developer from Norway, building open-source tools in the self-hosted space. Creator of qui and maintainer in the autobrr ecosystem.
-                  </Text>
-                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
-                    Dad of two. When I'm not writing code or chasing kids, I'm probably tweaking my home infrastructure or diving into yet another side project.
-                  </Text>
-                  <Flex direction="column" gap="2" pt="1">
-                    {ABOUT_LINKS.map(({ label, href, Icon }) => (
-                      <Flex key={href} asChild align="center" gap="2">
-                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                          <Icon />
-                          <Text size="2">{label}</Text>
-                          <ExternalLinkIcon color="var(--gray-9)" />
-                        </a>
+                ))}
+              </Flex>
+            </Panel>
+          ),
+          main: (
+            <Panel title="Support my open source work">
+              <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                This extension is free. If it saves you time, a tip helps me keep building it.
+              </Text>
+              <Flex direction="column" gap="3">
+                {SUPPORT_LINKS.map(({ label, note, href, Icon }) => (
+                  <Flex key={href} asChild align="center" gap="2">
+                    <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <Icon />
+                      <Flex direction="column" style={{ flex: 1, minWidth: 0 }}>
+                        <Text size="2">{label}</Text>
+                        <Text size="1" color="gray">{note}</Text>
                       </Flex>
-                    ))}
+                      <ExternalLinkIcon color="var(--gray-9)" />
+                    </a>
                   </Flex>
-                </Flex>
-              </Card>
-
-              <Card>
-                <Flex direction="column" gap="3">
-                  <Heading size="3">Support my open source work</Heading>
-                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
-                    This extension is free. If it saves you time, a tip helps me keep building it.
-                  </Text>
-                  <Flex direction="column" gap="3">
-                    {SUPPORT_LINKS.map(({ label, note, href, Icon }) => (
-                      <Flex key={href} asChild align="center" gap="2">
-                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                          <Icon />
-                          <Flex direction="column" style={{ flex: 1, minWidth: 0 }}>
-                            <Text size="2">{label}</Text>
-                            <Text size="1" color="gray">{note}</Text>
-                          </Flex>
-                          <ExternalLinkIcon color="var(--gray-9)" />
-                        </a>
-                      </Flex>
-                    ))}
+                ))}
+              </Flex>
+              <Flex direction="column" gap="2" pt="2" style={{ borderTop: '1px solid var(--gray-a5)' }}>
+                {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
+                  <Flex key={label} align="center" gap="2">
+                    <Icon />
+                    <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
+                    <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                      {address}
+                    </Text>
+                    <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
+                      {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
+                    </IconButton>
                   </Flex>
-                  <Flex direction="column" gap="2" pt="2" style={{ borderTop: '1px solid var(--gray-a5)' }}>
-                    {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
-                      <Flex key={label} align="center" gap="2">
-                        <Icon />
-                        <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
-                        <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                          {address}
-                        </Text>
-                        <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
-                          {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
-                        </IconButton>
-                      </Flex>
-                    ))}
-                  </Flex>
-                </Flex>
-              </Card>
-            </Grid>
-          </Tabs.Content>
-        </Box>
-      </Tabs.Root>
-    </Box>
+                ))}
+              </Flex>
+            </Panel>
+          ),
+        },
+      ]}
+    />
   );
 }
