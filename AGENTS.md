@@ -21,6 +21,8 @@ bun run submit          # Build and upload to both stores; needs .env.submit
 
 `bun test` runs the unit tests in `test/`. No lint command is configured.
 
+`bun run field-test` builds both browsers and runs the built extension in headless Chrome and Firefox against a fake qui and a fake tracker page.
+
 ### WXT
 
 `postinstall` runs `wxt prepare`, which writes the generated types and the base `tsconfig.json` to `.wxt/`. `bun run typecheck` needs them. `wxt.config.ts` holds the manifest; the version comes from `package.json`. Builds land in `.output/chrome-mv3` and `.output/firefox-mv3`.
@@ -111,6 +113,10 @@ The five canonical labels, unchanged: `needs-triage`, `needs-info`, `ready-for-a
 ### Domain docs
 
 Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Field test
+
+Before you say that a change to a page check, a click to qui, the popup, the options page, or a background request works, read `docs/agents/field-test.md`: how to run the rig, where a new check goes, what it cannot reach, and its browser traps.
 
 ### Release
 

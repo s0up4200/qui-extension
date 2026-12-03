@@ -9,6 +9,7 @@
 - Refactor: one module, `lib/page-layouts.ts`, holds every fact about how a tracker page shows torrents, so a new page layout is one entry there. One function there decides which source names a row. Code, tests, and docs name page shapes, never trackers. A test fails when a tracked file names a tracker or tracker software. It keeps the names only as hashes.
 - Docs: AGENTS.md lists each rule of the codebase with what enforces it, now also that a torrent link points to the page's own host.
 - Docs: ADR 0004 records that a checked page can see which of its rows get a badge, and why the check asks only about links to the page's own host.
+- Tests: `bun run field-test` runs the built extension in headless Chrome and headless Firefox against a fake qui and a fake tracker page, and checks page badges, clicks to qui, and each switch. `docs/agents/field-test.md` says how to add a check.
 - Docs: GLOSSARY.md adds page check, page badge, automatic site, and name selector, alongside ADR 0002 ("A page check never downloads a torrent file") (#62).
 
 ### Changed
