@@ -11,6 +11,7 @@ import {
   toggleFavorite,
 } from '@/lib/storage';
 import { MISSING_HOST_PERMISSION } from '@/lib/permissions';
+import { errorMessage } from '@/lib/requests';
 import { connectionState, type ConnectionState } from '@/lib/connection';
 import type { Favorite, CacheData } from '@/lib/storage';
 import { pageChecks } from '@/lib/page-check-sites';
@@ -73,6 +74,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(true);
   const [connection, setConnection] = useState<ConnectionState>('ready');
+  const [loadFailure, setLoadFailure] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -94,7 +96,10 @@ export default function App() {
       }
       setLoading(false);
     }
-    load();
+    load().catch((err) => {
+      setLoadFailure(errorMessage(err));
+      setLoading(false);
+    });
   }, []);
 
   async function toggle(instanceId: string, category: string) {
@@ -111,6 +116,10 @@ export default function App() {
 
   if (loading) {
     return <Empty>Loading...</Empty>;
+  }
+
+  if (loadFailure) {
+    return <Empty>{loadFailure}</Empty>;
   }
 
   if (connection === 'not-configured') {

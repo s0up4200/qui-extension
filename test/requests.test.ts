@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { IDBFactory } from 'fake-indexeddb';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { CrossSeedProposals } from '../lib/api';
 import type { CrossSeedPending, OneTimePathPending } from '../lib/storage';
@@ -8,6 +9,7 @@ import {
   CONTENT_SCRIPT_REQUESTS,
   createRequestHandlers,
   handleRequest,
+  PAGE_CHECKS_NEED_A_SECRET_STORE,
   PAGE_CHECKS_OFF,
   requestSender,
   type RequestDeps,
@@ -16,11 +18,11 @@ import {
 import { createAnswerCache, type CacheEntries } from '../lib/answer-cache';
 import type { ClickChoice } from '../lib/click-targets';
 import type { PageSize } from '../lib/torrent-links';
+import { secretStore } from '../lib/secret-store';
 
-// The connection module keeps its settings in browser storage.
 const originalBrowser = Reflect.get(globalThis, 'browser');
 Object.assign(globalThis, { browser: fakeBrowser });
-const { saveConnection } = await import('../lib/connection');
+const { holdSecrets, loadConnection, saveConnection } = await import('../lib/connection');
 
 afterAll(() => {
   fakeBrowser.reset();
@@ -103,6 +105,7 @@ function pages(over: Partial<RequestDeps['pages']> = {}): RequestDeps['pages'] {
     openOtherPath: unused,
     setClickTargets: unused,
     addFromPage: unused,
+    secretsInReachOfPages: async () => false,
     ...over,
   };
 }
@@ -124,6 +127,7 @@ function setup(over: Partial<RequestDeps> = {}) {
     oneTimePath: { prepare: unused, read: unused, apply: unused },
     refresh: unused,
     saveConnection: unused,
+    readSecrets: unused,
     notify: (title, message) => notices.push([title, message]),
     pages: pages(),
     answers: memoryAnswers(),
@@ -235,11 +239,18 @@ describe('a content script', () => {
 
   test('is a sender in a tab whose address is not a page of the extension', () => {
     expect(requestSender({ tab: { id: 4 }, frameId: 0, url: 'https://tracker.test/torrents' }, extension))
-      .toEqual({ tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true });
+      .toEqual({ tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true, extensionPage: false });
     expect(requestSender({ tab: { id: 4 }, frameId: 0 }, extension)).toMatchObject({ contentScript: true });
     expect(requestSender({ tab: { id: 5 }, frameId: 0, url: `${extension}options.html` }, extension)).toMatchObject({ contentScript: false });
     expect(requestSender({ url: `${extension}popup.html` }, extension)).toMatchObject({ contentScript: false });
     expect(requestSender({}, extension)).toMatchObject({ contentScript: false });
+  });
+
+  test('is never a page of the extension', () => {
+    expect(requestSender({ tab: { id: 5 }, frameId: 0, url: `${extension}options.html` }, extension)).toMatchObject({ extensionPage: true });
+    expect(requestSender({ url: `${extension}popup.html` }, extension)).toMatchObject({ extensionPage: true });
+    expect(requestSender({ url: 'https://tracker.test/torrents' }, extension)).toMatchObject({ extensionPage: false });
+    expect(requestSender({}, extension)).toMatchObject({ extensionPage: false });
   });
 
   test('may send only the requests of a page check', async () => {
@@ -289,6 +300,55 @@ describe('the page checks switch', () => {
 
     expect((await answers.lookup().read(['x'])).size).toBe(0);
     expect(turned).toEqual([true, false]);
+  });
+
+  describe('while a script in a page could read the secrets', () => {
+    function inReach() {
+      const turned: boolean[] = [];
+      const checked: string[] = [];
+      const { handlers } = setup({
+        qui: qui({ checkDuplicates: async () => { checked.push('hashes'); return []; } }),
+        pages: pages({
+          secretsInReachOfPages: async () => true,
+          setPageChecks: async (on) => { turned.push(on); },
+          instances: async () => [{ id: '1', name: 'seedbox' }],
+        }),
+      });
+      return { handlers, turned, checked };
+    }
+
+    test('does not turn on, and says why', async () => {
+      const { handlers, turned } = inReach();
+
+      expect(await handleRequest(handlers, { type: 'set-page-checks', on: true })).toEqual({
+        success: false, error: { kind: 'other', message: PAGE_CHECKS_NEED_A_SECRET_STORE },
+      });
+      expect(await handleRequest(handlers, { type: 'page-checks-blocked' })).toEqual({ success: true, data: true });
+      expect(turned).toEqual([]);
+    });
+
+    test('still turns off', async () => {
+      const { handlers, turned } = inReach();
+
+      expect(await handleRequest(handlers, { type: 'set-page-checks', on: false })).toEqual({ success: true, data: undefined });
+      expect(turned).toEqual([false]);
+    });
+
+    test('answers no request of a page check, also when it was left on', async () => {
+      const { handlers, checked } = inReach();
+      const page = { tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true };
+
+      expect(await handleRequest(handlers, { type: 'check-hashes', hashes: ['a'.repeat(40)] }, page)).toEqual({
+        success: false, error: { kind: 'other', message: PAGE_CHECKS_OFF },
+      });
+      expect(checked).toEqual([]);
+    });
+  });
+
+  test('is not blocked while no script in a page can read the secrets', async () => {
+    const { handlers } = setup();
+
+    expect(await handleRequest(handlers, { type: 'page-checks-blocked' })).toEqual({ success: true, data: false });
   });
 });
 
@@ -387,6 +447,28 @@ describe('page clicks', () => {
   });
 });
 
+describe('read-secrets', () => {
+  const secrets = { apiKey: 'key', authPassword: 'pass' };
+  const read = { type: 'read-secrets' };
+
+  test('gives the secrets to a page of the extension', async () => {
+    const { handlers } = setup({ readSecrets: async () => secrets });
+
+    expect(await handleRequest(handlers, read, { tabId: 5, url: 'chrome-extension://abcdef/options.html', extensionPage: true }))
+      .toEqual({ success: true, data: secrets });
+  });
+
+  test('gives nothing to a sender that is not a page of the extension', async () => {
+    const { handlers } = setup({ readSecrets: async () => secrets });
+    const refused = { success: false, error: { kind: 'other', message: 'Only a page of the extension can read the secrets' } } as const;
+
+    expect(await handleRequest(handlers, read, { url: 'https://tracker.test/torrents', extensionPage: false })).toEqual(refused);
+    expect(await handleRequest(handlers, read, {})).toEqual(refused);
+    expect(await handleRequest(handlers, read, { tabId: 4, frameId: 0, url: 'https://tracker.test/torrents', contentScript: true }))
+      .toEqual({ success: false, error: { kind: 'other', message: 'A web page cannot send this request' } });
+  });
+});
+
 describe('save-connection', () => {
   const oldCache = {
     instances: [{ id: '1', name: 'Old server' }],
@@ -403,7 +485,9 @@ describe('save-connection', () => {
 
   beforeEach(async () => {
     fakeBrowser.reset();
-    await fakeBrowser.storage.local.set({ serverUrl: 'https://old.test', apiKey: 'old-key', cachedData: oldCache });
+    holdSecrets(secretStore(new IDBFactory()));
+    await saveConnection({ url: 'https://old.test', apiKey: 'old-key', authUsername: '', authPassword: '' }, async () => ({ failedInstances: [] }));
+    await fakeBrowser.storage.local.set({ cachedData: oldCache });
   });
 
   test('a new address clears the cache before it saves the address, and a failed refresh keeps it clear', async () => {
@@ -423,6 +507,7 @@ describe('save-connection', () => {
     expect(writes.indexOf('cachedData')).toBeLessThan(writes.indexOf('serverUrl'));
     const stored = await fakeBrowser.storage.local.get(['serverUrl', 'cachedData']);
     expect(stored).toEqual({ serverUrl: 'https://new.test' });
+    expect((await loadConnection()).apiKey).toBe('new-key');
   });
 
   test('the same address with a trailing slash keeps the cache', async () => {
@@ -452,12 +537,7 @@ describe('save-connection', () => {
     });
 
     expect(response).toEqual({ success: false, error: { kind: 'other', message: unauthorized } });
-    expect(await fakeBrowser.storage.local.get(['serverUrl', 'apiKey', 'basicAuthUsername', 'basicAuthPassword'])).toEqual({
-      serverUrl: 'https://new.test',
-      apiKey: 'new-key',
-      basicAuthUsername: 'user',
-      basicAuthPassword: 'pass',
-    });
+    expect(await loadConnection()).toEqual({ url: 'https://new.test', apiKey: 'new-key', authUsername: 'user', authPassword: 'pass' });
   });
 });
 

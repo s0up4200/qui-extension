@@ -8,7 +8,7 @@ qui is a browser extension that adds torrents to qBittorrent instances via a use
 
 ## Data Storage
 
-All saved data is stored locally on your device using the browser's local storage API. This includes:
+All saved data is stored locally on your device, in the browser's storage for this extension. This includes:
 
 - Your qui server URL and API key
 - Cached instance and category data from your qui server

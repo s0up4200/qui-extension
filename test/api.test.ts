@@ -1,11 +1,14 @@
 import { afterAll, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
+import { IDBFactory } from 'fake-indexeddb';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { secretStore } from '../lib/secret-store';
 
 const originalBrowser = Reflect.get(globalThis, 'browser');
 const originalFetch = globalThis.fetch;
 Object.assign(globalThis, { browser: fakeBrowser });
 const { addTorrent, checkDuplicates, checkRelease,
   findTorrentsBySource, getInstances } = await import('../lib/api');
+const { holdSecrets, saveConnection } = await import('../lib/connection');
 
 // The fake browser does not implement permissions.
 const contains = spyOn(fakeBrowser.permissions, 'contains').mockImplementation(async () => true);
@@ -21,7 +24,8 @@ function reply(status: number, body: unknown) {
 
 beforeEach(async () => {
   fakeBrowser.reset();
-  await fakeBrowser.storage.local.set({ serverUrl: 'https://qui.test', apiKey: 'key' });
+  holdSecrets(secretStore(new IDBFactory()));
+  await saveConnection({ url: 'https://qui.test', apiKey: 'key', authUsername: '', authPassword: '' }, async () => ({ failedInstances: [] }));
 });
 
 afterAll(() => {

@@ -37,6 +37,7 @@ test('a page request reaches its handler in the background and keeps the error k
     },
     refresh: unused,
     saveConnection: unused,
+    readSecrets: unused,
     notify: unused,
     pages: {
       instances: unused,
@@ -56,6 +57,7 @@ test('a page request reaches its handler in the background and keeps the error k
       addFromPage: unused,
       nameSelector: unused,
       savePick: unused,
+      secretsInReachOfPages: unused,
     },
     answers: unusedCache,
   } satisfies RequestDeps));
