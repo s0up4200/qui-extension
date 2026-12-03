@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Badge, Flex, Text } from '@radix-ui/themes';
-import { Cross2Icon } from '@radix-ui/react-icons';
+import { Flex, Text } from '@radix-ui/themes';
+import { Cross2Icon, PlusIcon } from '@radix-ui/react-icons';
 import { sendToBackground } from '@/lib/messaging';
 import { allTargets, sameTarget, targetViews, type ClickTarget } from '@/lib/click-targets';
 import { cachedData, enabledInstanceList, enabledInstances, favorites, type CacheData } from '@/lib/storage';
@@ -12,25 +12,6 @@ interface Known {
   enabled: Instance[];
   favorites: ClickTarget[];
 }
-
-const SELECT_STYLE = {
-  height: 22,
-  maxWidth: 160,
-  padding: '0 4px',
-  borderRadius: 'var(--radius-2)',
-  background: 'var(--color-surface)',
-  color: 'var(--color-text)',
-  border: '1px solid var(--gray-a6)',
-  fontSize: 12,
-};
-
-const REMOVE_STYLE = {
-  all: 'unset' as const,
-  display: 'inline-flex',
-  marginLeft: 2,
-  cursor: 'pointer',
-  opacity: 0.7,
-};
 
 export function ClickTargetPicker({ site, targets }: { site: string; targets: ClickTarget[] }) {
   const [known, setKnown] = useState<Known | null>(null);
@@ -70,43 +51,51 @@ export function ClickTargetPicker({ site, targets }: { site: string; targets: Cl
   ].filter((group) => group.targets.length > 0);
   const choices = groups.flatMap((group) => group.targets);
 
+  const addLabel = chosen.length ? 'Add another…' : 'Send to qui…';
+
   return (
-    <Flex direction="column" gap="1">
-      <Flex align="center" gap="1" wrap="wrap">
-        <Text size="1" style={{ color: 'var(--color-muted)', marginRight: 2 }}>
-          {chosen.length ? 'Clicks add to' : 'Clicks go to the browser'}
-        </Text>
-        {targetViews(chosen, known.cache, known.enabled).map((view) => (
-          <Badge
-            key={view.label}
-            size="1"
-            variant="soft"
-            color={view.gone ? 'red' : 'blue'}
+    <Flex direction="column">
+      <Text size="1" style={{ color: 'var(--color-muted)', padding: '0 8px 4px' }}>
+        {chosen.length ? 'Clicks add to' : 'Clicks go to the browser'}
+      </Text>
+      {targetViews(chosen, known.cache, known.enabled).map((view) => (
+        <Flex key={view.label} align="center" justify="between" gap="2" className="popup-row" style={{ padding: '4px 4px 4px 8px', borderRadius: 8 }}>
+          <Text
+            size="2"
+            truncate
+            color={view.gone ? 'red' : undefined}
             title={view.gone ? 'This category or instance no longer exists, so clicks on this target are refused' : undefined}
+            style={{ flex: 1, minWidth: 0 }}
           >
             {view.label}
-            <button
-              type="button"
-              aria-label={`Stop adding to ${view.label}`}
-              style={REMOVE_STYLE}
-              onClick={() => save(chosen.filter((t) => !sameTarget(t, view.target)))}
-            >
-              <Cross2Icon width={10} height={10} />
-            </button>
-          </Badge>
-        ))}
-        {choices.length > 0 && (
+          </Text>
+          <button
+            type="button"
+            className="target-remove"
+            aria-label={`Stop adding to ${view.label}`}
+            title={`Stop adding to ${view.label}`}
+            onClick={() => save(chosen.filter((t) => !sameTarget(t, view.target)))}
+          >
+            <Cross2Icon width={13} height={13} />
+          </button>
+        </Flex>
+      ))}
+      {choices.length > 0 && (
+        <label
+          className="target-add"
+          title={chosen.length ? 'With more than one target, a click asks which one, right at the link' : undefined}
+        >
+          <PlusIcon width={13} height={13} />
+          <Text size="2">{addLabel}</Text>
           <select
             aria-label="Add a target for clicks"
-            title={chosen.length ? 'With more than one target, a click asks which one, right at the link' : undefined}
             value=""
-            style={SELECT_STYLE}
             onChange={(e) => {
               const target = choices[Number(e.target.value)];
               if (target) save([...chosen, target]);
             }}
           >
-            <option value="" disabled>{chosen.length ? 'Add…' : 'Send to qui…'}</option>
+            <option value="" disabled>{addLabel}</option>
             {groups.map((group) => (
               <optgroup key={group.label} label={group.label}>
                 {group.targets.map((target) => {
@@ -118,9 +107,9 @@ export function ClickTargetPicker({ site, targets }: { site: string; targets: Cl
               </optgroup>
             ))}
           </select>
-        )}
-      </Flex>
-      {error && <Text size="1" color="red">{error}</Text>}
+        </label>
+      )}
+      {error && <Text size="1" color="red" style={{ padding: '4px 8px 0' }}>{error}</Text>}
     </Flex>
   );
 }

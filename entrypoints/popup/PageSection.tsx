@@ -124,17 +124,25 @@ export function PageSection() {
 
   if (automatic) {
     return (
-      <Box style={{ margin: '12px 16px 0', padding: '0 2px' }}>
-        <Flex align="center" justify="between" gap="2">
-          <Text size="1" style={{ color: 'var(--color-muted)' }}>Checked automatically</Text>
-          <Button size="1" variant="ghost" onClick={pickName}>Pick release name</Button>
-        </Flex>
+      <Box
+        style={{
+          margin: '12px 16px 0',
+          background: 'var(--color-surface)',
+          borderRadius: 12,
+          border: '1px solid var(--color-border)',
+          overflow: 'hidden',
+        }}
+      >
         {site && (
-          <Box style={{ marginTop: 8 }}>
+          <Box style={{ padding: '10px 6px 6px', borderBottom: '1px solid var(--color-border)' }}>
             <ClickTargetPicker site={site} targets={targets} />
           </Box>
         )}
-        {noteText}
+        <Flex align="center" justify="between" gap="2" style={{ padding: '8px 14px' }}>
+          <Text size="1" style={{ color: 'var(--color-muted)' }}>Checked automatically</Text>
+          <Button size="1" variant="ghost" onClick={pickName}>Pick release name</Button>
+        </Flex>
+        {noteText && <Box style={{ padding: '0 14px 10px' }}>{noteText}</Box>}
       </Box>
     );
   }

@@ -75,7 +75,9 @@ function SiteRow({ site, settings }: { site: string; settings: SiteSettings }) {
           </Button>
         </Flex>
       </Flex>
-      <ClickTargetPicker site={site} targets={settings.clickTargets} />
+      <div style={{ margin: '0 -8px' }}>
+        <ClickTargetPicker site={site} targets={settings.clickTargets} />
+      </div>
       {!settings.automatic && settings.clickTargets.length > 0 && (
         <Text size="1" color="gray">Clicks go to qui only while this site is checked automatically.</Text>
       )}
