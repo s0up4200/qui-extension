@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Card, Heading, Text, TextField, TextArea, Button, Flex, Box, IconButton, Switch, Grid, ScrollArea, Badge, Tabs } from '@radix-ui/themes';
-import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons';
+import { StarFilledIcon, StarIcon, ReloadIcon, CopyIcon, CheckIcon, ExternalLinkIcon, GitHubLogoIcon, ChevronDownIcon, ChevronRightIcon, MagnifyingGlassIcon, GlobeIcon, HeartIcon } from '@radix-ui/react-icons';
 import {
   favorites,
   addPaused,
@@ -82,6 +82,18 @@ const CRYPTO_ADDRESSES = [
   { label: 'ETH', address: '0xD8f517c395a68FEa8d19832398d4dA7b45cbc38F', Icon: EthIcon },
   { label: 'LTC', address: 'ltc1q86nx64mu2j22psj378amm58ghvy4c9dw80z88h', Icon: LtcIcon },
   { label: 'XMR', address: '8AMPTPgjmLG9armLBvRA8NMZqPWuNT4US3kQoZrxDDVSU21kpYpFr1UCWmmtcBKGsvDCFA3KTphGXExWb3aHEu67JkcjAvC', Icon: XmrIcon },
+];
+
+const ABOUT_LINKS = [
+  { label: 'GitHub', href: 'https://github.com/s0up4200', Icon: GitHubLogoIcon },
+  { label: 'bowlofsoup.dev', href: 'https://www.bowlofsoup.dev/', Icon: GlobeIcon },
+  { label: 'Discord', href: 'https://discord.autobrr.com/qui', Icon: DiscordIcon },
+];
+
+const SUPPORT_LINKS = [
+  { label: 'GitHub Sponsors', note: 'Monthly or one-time sponsorship via GitHub.', href: 'https://github.com/sponsors/s0up4200', Icon: GitHubLogoIcon },
+  { label: 'Ko-fi', note: 'One-time or monthly support.', href: 'https://ko-fi.com/s0up4200', Icon: HeartIcon },
+  { label: 'Buy Me a Coffee', note: 'Quick one-time support.', href: 'https://buymeacoffee.com/s0up4200', Icon: CoffeeIcon },
 ];
 
 type Status = 'idle' | 'saving' | 'testing' | 'refreshing' | 'success' | 'error';
@@ -434,7 +446,7 @@ export default function App() {
 
         <Box pt="5">
           <Tabs.Content value="server">
-            <Box style={{ maxWidth: 440 }}>
+            <Grid columns={{ initial: '1', md: '1fr 1fr' }} gap="5" align="start">
               <Card>
                 <Flex direction="column" gap="4">
                   <Heading size="3">Server</Heading>
@@ -535,8 +547,48 @@ export default function App() {
                   </Text>
                 </Flex>
               </Card>
-            </Box>
+
+              <Card>
+                <Flex direction="column" gap="3">
+                  <Flex justify="between" align="center">
+                    <Heading size="3">Instances</Heading>
+                    <Button
+                      variant="soft"
+                      size="1"
+                      onClick={handleRefresh}
+                      disabled={status === 'saving' || status === 'refreshing'}
+                    >
+                      <ReloadIcon />
+                      Refresh
+                    </Button>
+                  </Flex>
+                  {!cachedData || cachedData.instances.length === 0 ? (
+                    <Text size="2" color="gray">
+                      No instances found. Configure server and click Refresh.
+                    </Text>
+                  ) : (
+                    <Flex direction="column" gap="2">
+                      {cachedData.instances.map((instance) => {
+                        const count = (cachedData.categoriesByInstance[instance.id] ?? []).length;
+                        return (
+                          <Flex key={instance.id} align="center" justify="between" gap="3">
+                            <Text size="2" truncate>{instance.name}</Text>
+                            <Text size="1" color="gray">{count} {count === 1 ? 'category' : 'categories'}</Text>
+                          </Flex>
+                        );
+                      })}
+                    </Flex>
+                  )}
+                  <Text size="1" color="gray">
+                    The qBittorrent instances that qui reports. Choose the ones for the context menu in the Menu tab.
+                  </Text>
+                </Flex>
+              </Card>
+            </Grid>
           </Tabs.Content>
+
+
+          
 
           <Tabs.Content value="menu">
             <Grid columns={{ initial: '1', md: '320px 1fr' }} gap="5">
@@ -745,63 +797,74 @@ export default function App() {
           </Tabs.Content>
 
           <Tabs.Content value="page-checks">
-            <Box style={{ maxWidth: 640 }}>
-              <PageChecks />
-            </Box>
+            <PageChecks />
           </Tabs.Content>
 
           <Tabs.Content value="support">
-            <Flex direction="column" gap="4" style={{ maxWidth: 440 }}>
-              <Flex direction="column" gap="3" pt="2">
-                <Heading size="2" color="gray">Support</Heading>
-
-                <Flex direction="column" gap="2">
-                  <Flex asChild align="center" gap="2">
-                    <a href="https://github.com/sponsors/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                      <GitHubLogoIcon />
-                      <Text size="2">GitHub Sponsors</Text>
-                      <ExternalLinkIcon color="var(--gray-9)" />
-                    </a>
+            <Grid columns={{ initial: '1', md: '1fr 1fr' }} gap="5" align="start">
+              <Card>
+                <Flex direction="column" gap="3">
+                  <Flex align="baseline" gap="2">
+                    <Heading size="3">soup</Heading>
+                    <Text size="2" color="gray">@s0up4200</Text>
                   </Flex>
-                  <Flex asChild align="center" gap="2">
-                    <a href="https://buymeacoffee.com/s0up4200" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                      <CoffeeIcon />
-                      <Text size="2">Buy Me a Coffee</Text>
-                      <ExternalLinkIcon color="var(--gray-9)" />
-                    </a>
-                  </Flex>
-                </Flex>
-
-                <Flex direction="column" gap="2">
-                  {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
-                    <Flex key={label} align="center" gap="2">
-                      <Icon />
-                      <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
-                      <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                        {address}
-                      </Text>
-                      <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
-                        {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
-                      </IconButton>
-                    </Flex>
-                  ))}
-                </Flex>
-              </Flex>
-
-              <Flex direction="column" gap="3" pt="2">
-                <Heading size="2" color="gray">Community</Heading>
-
-                <Flex direction="column" gap="2">
-                  <Flex asChild align="center" gap="2">
-                    <a href="https://discord.autobrr.com/qui" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                      <DiscordIcon />
-                      <Text size="2">Discord</Text>
-                      <ExternalLinkIcon color="var(--gray-9)" />
-                    </a>
+                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                    Software developer from Norway, building open-source tools in the self-hosted space. Creator of qui and maintainer in the autobrr ecosystem.
+                  </Text>
+                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                    Dad of two. When I'm not writing code or chasing kids, I'm probably tweaking my home infrastructure or diving into yet another side project.
+                  </Text>
+                  <Flex direction="column" gap="2" pt="1">
+                    {ABOUT_LINKS.map(({ label, href, Icon }) => (
+                      <Flex key={href} asChild align="center" gap="2">
+                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                          <Icon />
+                          <Text size="2">{label}</Text>
+                          <ExternalLinkIcon color="var(--gray-9)" />
+                        </a>
+                      </Flex>
+                    ))}
                   </Flex>
                 </Flex>
-              </Flex>
-            </Flex>
+              </Card>
+
+              <Card>
+                <Flex direction="column" gap="3">
+                  <Heading size="3">Support my open source work</Heading>
+                  <Text size="2" color="gray" style={{ lineHeight: 1.6 }}>
+                    This extension is free. If it saves you time, a tip helps me keep building it.
+                  </Text>
+                  <Flex direction="column" gap="3">
+                    {SUPPORT_LINKS.map(({ label, note, href, Icon }) => (
+                      <Flex key={href} asChild align="center" gap="2">
+                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                          <Icon />
+                          <Flex direction="column" style={{ flex: 1, minWidth: 0 }}>
+                            <Text size="2">{label}</Text>
+                            <Text size="1" color="gray">{note}</Text>
+                          </Flex>
+                          <ExternalLinkIcon color="var(--gray-9)" />
+                        </a>
+                      </Flex>
+                    ))}
+                  </Flex>
+                  <Flex direction="column" gap="2" pt="2" style={{ borderTop: '1px solid var(--gray-a5)' }}>
+                    {CRYPTO_ADDRESSES.map(({ label, address, Icon }) => (
+                      <Flex key={label} align="center" gap="2">
+                        <Icon />
+                        <Text size="1" weight="medium" style={{ minWidth: 28 }}>{label}</Text>
+                        <Text size="1" color="gray" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                          {address}
+                        </Text>
+                        <IconButton variant="ghost" size="1" onClick={() => handleCopy(address)}>
+                          {copied === address ? <CheckIcon color="var(--green-9)" /> : <CopyIcon />}
+                        </IconButton>
+                      </Flex>
+                    ))}
+                  </Flex>
+                </Flex>
+              </Card>
+            </Grid>
           </Tabs.Content>
         </Box>
       </Tabs.Root>
