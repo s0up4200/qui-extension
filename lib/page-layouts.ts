@@ -30,7 +30,7 @@ export interface PageLayout {
 }
 
 interface Shape {
-  download(url: URL, page: URL): boolean;
+  download(url: URL): boolean;
   details(url: URL): boolean;
   fileListId?(download: URL, page: URL): string | undefined;
   torrentId?(download: URL): string | undefined;
@@ -88,8 +88,7 @@ const NUMBERED: Shape = {
 const ALBUM_LINKS_BY_ID = ['download', 'reqlink'];
 
 const ALBUM: Shape = {
-  download: (url, page) => url.hostname === page.hostname
-    && url.pathname.endsWith('/torrents.php')
+  download: (url) => url.pathname.endsWith('/torrents.php')
     && url.searchParams.get('action') === 'download'
     && TORRENT_NUMBER.test(url.searchParams.get('id') ?? '')
     && !url.searchParams.has('usetoken'),
@@ -232,8 +231,8 @@ export function readLayout(document: Document): PageLayout {
   function shapeOf(link: HTMLAnchorElement): { shape: Shape; url: URL; download: boolean } | null {
     const page = current().page;
     const url = hrefOf(link, page);
-    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
-    const shape = SHAPES.find((s) => s.download(url, page));
+    if (!url || url.hostname !== page.hostname || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
+    const shape = SHAPES.find((s) => s.download(url));
     if (shape) return { shape, url, download: true };
     const lister = SHAPES.find((s) => s.detailsMakeRows && s.details(url));
     return lister ? { shape: lister, url, download: false } : null;
