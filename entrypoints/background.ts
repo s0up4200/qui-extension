@@ -283,9 +283,9 @@ async function pushClickTargets(site: string): Promise<void> {
   await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
 }
 
-async function stopPageChecks(): Promise<void> {
+async function stopPageChecks(site?: string): Promise<void> {
   const message: PageCheckMessage = { type: 'page-check-stop' };
-  const tabs = await browser.tabs.query({});
+  const tabs = await browser.tabs.query(site ? { url: sitePattern(site) } : {});
   await Promise.allSettled(tabs.filter((tab) => tab.id !== undefined).map((tab) => browser.tabs.sendMessage(tab.id!, message)));
 }
 
@@ -297,7 +297,7 @@ function pushToAutomaticSites(): void {
 
 async function turnOffSite(site: string): Promise<void> {
   await updateSite(site, { automatic: false });
-  await pushClickTargets(site);
+  await stopPageChecks(site);
   if (siteOf((await loadConnection()).url) !== site) {
     await browser.permissions.remove({ origins: [sitePattern(site)] });
   }
