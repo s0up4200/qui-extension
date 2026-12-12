@@ -105,7 +105,7 @@ Built with **WXT** (Vite-based extension framework), **React 19**, **Radix Theme
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `s0up4200/qui-extension`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for `autobrr/qui-extension`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

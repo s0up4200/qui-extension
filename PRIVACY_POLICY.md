@@ -57,4 +57,4 @@ If this policy changes, the updated version will be published with the extension
 
 ## Contact
 
-If you have questions about this policy, open an issue at [github.com/soup/qui-extension](https://github.com/soup/qui-extension).
+If you have questions about this policy, open an issue at [github.com/autobrr/qui-extension/issues](https://github.com/autobrr/qui-extension/issues).
