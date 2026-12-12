@@ -21,12 +21,18 @@ jobs:
 
       - run: bun run typecheck
 
+      - name: Check release notes for the current version
+        run: bun scripts/release-notes.ts
+
       - name: Build and zip extensions
         run: |
           bun run zip
           bun run zip:firefox
           mkdir -p dist
           cp .output/*.zip dist/
+
+      - name: Check the Firefox package
+        run: npm exec --yes --ignore-scripts --package=addons-linter@10.17.0 -- addons-linter --boring dist/*-firefox.zip
 
       - name: Upload extensions
         uses: actions/upload-artifact@v7

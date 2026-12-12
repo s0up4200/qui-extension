@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- CI checks the release notes and reports Firefox package warnings on pull requests.
+
 ## 0.7.0 - 2026-12-12
 
 ### Highlights
