@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- The extension now lives at [autobrr/qui-extension](https://github.com/autobrr/qui-extension).
 - CI checks the release notes and reports Firefox package warnings on pull requests.
 
 ## 0.7.0 - 2026-12-12
