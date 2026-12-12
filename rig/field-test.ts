@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Page } from 'puppeteer-core';
+import { TimeoutError, type Page } from 'puppeteer-core';
 import { BROWSERS, launch, type BrowserName, type ExtensionBrowser } from './browsers';
 import { INSTANCE, startFakeQui, startFakeSite, type FakeQui, type FakeSite, type Held } from './fakes';
 import { PAGE_CHECKS_NEED_A_SECRET_STORE } from '../lib/requests';
@@ -190,14 +190,16 @@ function actions(front: (page: Page) => Promise<void>) {
   }
 
   async function clickText(page: Page, selector: string, text: string): Promise<void> {
-    const marked = await page.evaluate((sel, wanted) => {
-      const found = [...document.querySelectorAll(sel)]
-        .find((element) => [element, element.firstElementChild].some((part) => part?.textContent?.trim() === wanted));
-      found?.setAttribute('data-rig-target', wanted);
-      return !!found;
-    }, selector, text);
-    if (!marked) throw new Error(`no ${selector} with the text "${text}"`);
-    await click(page, `[data-rig-target="${text}"]`);
+    await using target = await page.waitForFunction(
+      (sel, wanted) => [...document.querySelectorAll(sel)]
+        .find((element) => [element, element.firstElementChild].some((part) => part?.textContent?.trim() === wanted))!,
+      { polling: 'mutation', timeout: WAIT_MS }, selector, text,
+    ).catch((error) => {
+      if (error instanceof TimeoutError) throw new Error(`no ${selector} with the text "${text}"`, { cause: error });
+      throw error;
+    });
+    await front(page);
+    await target.click();
   }
 
   async function pickClickTarget(popup: Page, category: string): Promise<void> {
