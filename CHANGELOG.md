@@ -29,6 +29,7 @@
 - Docs: the release steps bump the version in a PR, and resend only a store that failed.
 
 ### Fixed
+- Tests: the browser field test waits for “Check this page” to appear before clicking it, so it no longer stops while the popup is still loading.
 - Add: a magnet link with a comma in it now reaches qui as one torrent, and a link with a line break in it is refused with a "Failed to Add Torrent" notice. Before, qui split such a link, so one link could add more torrents than the one you picked, or make qBittorrent fetch another address.
 
 ## 0.6.0 - 2026-10-31
