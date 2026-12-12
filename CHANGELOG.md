@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-12
+
+### Highlights
+- **See what you already have.** Turn on Page checks in options, then choose “Check this page” in the popup to mark torrents you have in qui. A manual check needs no new permission and downloads no .torrent files.
+- **Match by release name.** With qui 1.38.0 or newer and a cross-seed API key, qui can match .torrent links by name and count episodes you have in a season pack. Blue badges for .torrent links use torrent comments and need qBittorrent 5.0 or newer.
+- **Add torrents with one click.** Grant site access for automatic checks, then choose where to send downloads and magnets. Pick one destination to add immediately or several to choose from when you click.
+- **Firefox privacy.** Page checks can’t read your API key or Basic Auth password. If you use “Never remember history”, your connection still works but page checks stay off.
+- **Fixes and polish.** Settings now have four tabs, you can collapse Favorites in the popup, and connection errors are clearer.
 
 ### Added
 - Page checks: one "Page checks" switch in options turns on page badges and clicks to qui. It is off until you turn it on. While it is off, the popup shows no page controls, and the extension checks no page. Turning it off turns off every automatic site, gives back the browser's access to it, and forgets qui's answers about pages. A page that is open at that moment stops its check and loses its badges, and so does an open page of one site that you turn off or remove.
